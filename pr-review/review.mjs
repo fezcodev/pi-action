@@ -126,6 +126,35 @@ export function parseResult(text) {
   return { verdict, report: lines.slice(index + 1).join("\n").trim() };
 }
 
+const NOTES_HEADING = /^\s*(?:#{1,6}\s*)?\**\s*notes\s*:?\s*\**\s*:?\s*$/i;
+const LIST_ITEM = /^\s*(?:[-*+]|\d+[.)])\s+\S/;
+const CONTINUATION = /^\s{2,}\S/;
+
+/**
+ * The `**Notes**` list from an approval's report, and nothing else. Models pad approvals with
+ * summaries of what they checked, which agent authors then treat as work; only the list posts.
+ * Returns "" when there is no Notes heading followed by at least one list item.
+ */
+export function approvalNotes(report) {
+  const lines = String(report ?? "").split("\n");
+  const start = lines.findIndex((line) => NOTES_HEADING.test(line));
+  if (start === -1) return "";
+  const items = [];
+  for (const line of lines.slice(start + 1)) {
+    if (!line.trim()) {
+      if (items.length) items.push("");
+      continue;
+    }
+    if (LIST_ITEM.test(line) || (items.length && CONTINUATION.test(line))) {
+      items.push(line.trimEnd());
+      continue;
+    }
+    break;
+  }
+  while (items.length && !items.at(-1)) items.pop();
+  return items.length ? `**Notes**\n\n${items.join("\n")}` : "";
+}
+
 /** Validate the verdict and pick the review event for the mode. */
 export function planReview(result, mode) {
   const verdict = typeof result?.verdict === "string" ? result.verdict.trim().toLowerCase() : "";
@@ -146,7 +175,7 @@ export function buildBody({ verdict, report, model, partial = false }) {
   const clean = partial
     ? "⚠️ No blocking issues in the changes I could see, but GitHub did not return the full diff, so this is not an approval."
     : "✅ No blocking issues.";
-  const trimmed = (report ?? "").trim();
+  const trimmed = verdict === "approve" ? approvalNotes(report) : (report ?? "").trim();
   let text;
   if (verdict === "approve") {
     // Agent authors otherwise treat notes as work, and every fix push starts another round.

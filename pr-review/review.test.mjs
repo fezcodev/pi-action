@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import {
   DEFAULT_INSTRUCTIONS_FILE,
   REVIEW_MARKER,
+  approvalNotes,
   buildBody,
   combineGuidance,
   decodeContentsFile,
@@ -73,9 +74,46 @@ test("buildBody keeps clean approvals to one line and preserves optional non-blo
   );
   assert.ok(noted.trimEnd().endsWith(REVIEW_MARKER));
 
-  const huge = buildBody({ verdict: "approve", report: "x".repeat(65000), model: "cpa/gpt-6.2-sol" });
+  const huge = buildBody({ verdict: "approve", report: `**Notes**\n\n- ${"x".repeat(65000)}`, model: "cpa/gpt-6.2-sol" });
   assert.ok(huge.length < 65536);
   assert.match(huge, /truncated/);
+});
+
+test("approvalNotes keeps only the Notes list from an approval", () => {
+  const padded = [
+    "This is round 2. The round-1 blocker is fixed.",
+    "",
+    "### Notes:",
+    "",
+    "- **Nit** `a.js:12`: first,",
+    "  wrapped onto a second line.",
+    "",
+    "1. **Pre-existing** `b.js:3`: second.",
+    "",
+    "I found no regressions in the commits since round 1.",
+  ].join("\n");
+  assert.equal(
+    approvalNotes(padded),
+    "**Notes**\n\n- **Nit** `a.js:12`: first,\n  wrapped onto a second line.\n\n1. **Pre-existing** `b.js:3`: second.",
+  );
+  assert.equal(approvalNotes("**Notes**\n\n- one"), "**Notes**\n\n- one");
+  assert.equal(approvalNotes("This is round 2. I found no regressions."), "");
+  assert.equal(approvalNotes("**Notes**\n\nNothing worth noting."), "");
+  assert.equal(approvalNotes("- **Nit** `a.js:1`: a list with no Notes heading"), "");
+  assert.equal(approvalNotes(undefined), "");
+});
+
+test("buildBody posts only the Notes list on an approval", () => {
+  const summaryOnly = buildBody({ verdict: "approve", report: "This is round 2. The round-1 blocker is fixed.", model: "" });
+  assert.match(summaryOnly, /^✅ No blocking issues\.\n\n<sub>/);
+  assert.doesNotMatch(summaryOnly, /round-1|optional/);
+
+  const padded = buildBody({ verdict: "approve", report: "I checked everything.\n\n**Notes**\n\n- **Nit** `a.js:1`: x.\n\nI dropped two concerns.", model: "" });
+  assert.match(padded, /^✅ No blocking issues\. The notes below are optional: nothing needs to change before merge\.\n\n\*\*Notes\*\*\n\n- \*\*Nit\*\* `a\.js:1`: x\.\n\n<sub>/);
+  assert.doesNotMatch(padded, /checked everything|dropped/);
+
+  const blocking = buildBody({ verdict: "request-changes", report: "**Step back**\n\nRethink it.\n\n**Findings**\n\n1. `a.js:3`: boom", model: "" });
+  assert.match(blocking, /^\*\*Step back\*\*\n\nRethink it\.\n\n\*\*Findings\*\*/);
 });
 
 test("buildBody does not vouch for a PR whose full diff was unavailable", () => {

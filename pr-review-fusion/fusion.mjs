@@ -17,7 +17,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { env, fail, setOutput, summary, warn } from "../lib/common.mjs";
-import { HISTORY_FILE, buildBody, parseResult, planReview } from "../pr-review/review.mjs";
+import { HISTORY_FILE, approvalNotes, buildBody, parseResult, planReview } from "../pr-review/review.mjs";
 import {
   decideFusionOutcome,
   formatModelLabel,
@@ -239,7 +239,8 @@ const reviewerPromises = modelSlots.map(async ({ model, fallbacks }, index) => {
       turns: res.outputs.turns || "0",
       result: res.outputs.result,
       verdict: parsed.verdict,
-      report: parsed.report,
+      // An approval's only postable content is its Notes list; padding alone is a clean approval.
+      report: plan.verdict === "approve" ? approvalNotes(parsed.report) : parsed.report,
       error: "",
     };
   } catch (error) {
@@ -438,7 +439,8 @@ const modelLabel = formatModelLabel(
 );
 writeFusionSummary({
   model: actualJudgeModel,
-  outcome: judgeParsed.verdict === "approve" && judgeParsed.report ? "approve (with notes)" : judgeParsed.verdict,
+  outcome:
+    judgeParsed.verdict === "approve" && approvalNotes(judgeParsed.report) ? "approve (with notes)" : judgeParsed.verdict,
   turns: judgeRes.outputs.turns || "0",
 });
 setOutput("result", judgeRes.outputs.result);

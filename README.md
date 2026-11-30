@@ -77,7 +77,9 @@ in a reusable workflow in a repository of your own and keep your defaults there.
 - **`mode: comment`** posts the same review as a plain comment that never approves or blocks.
 - **Severity:** only findings this PR introduces block. Approvals may carry up to three notes
   tagged `Nit` or `Pre-existing` (a problem the base branch already has), and the posted review
-  labels them optional so an agent author does not push another round for them.
+  labels them optional so an agent author does not push another round for them. An approval posts
+  only its `**Notes**` list: any other text after the verdict, such as a summary of what was
+  checked, is dropped.
 - **Review rounds converge:** a round is one distinct commit reviewed. Later rounds check earlier
   findings and review the diff since the last reviewed commit, without digging for new edge cases
   in code already reviewed. Past `round-cap` (default `3`) approvals carry no notes, and a PR that
