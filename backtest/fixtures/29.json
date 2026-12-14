@@ -22,7 +22,7 @@
       "clear|drop|eras|los[et]|discard|cancel|supersed|reset|never|swallow|lost"
     ],
     "appEnd": [
-      "(?:later|another|new|second|subsequent|next|overlapping|follow up) (?:concurrent )?app (?:tool |MCP )?call|app call (?:still )?(?:supersed|clear|drop|eras|discard|cancel|reset)",
+      { "claim": "(?:later|another|new|second|subsequent|next|overlapping|follow up) (?:concurrent )?app (?:tool |MCP )?call|app call (?:still )?(?:supersed|clear|drop|eras|discard|cancel|reset)" },
       "turn end|end of turn|held end|deferred end",
       "clear|drop|eras|los[et]|discard|cancel|supersed|reset|swallow|lost"
     ]

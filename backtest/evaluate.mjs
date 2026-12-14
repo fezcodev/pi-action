@@ -2,10 +2,15 @@
 function matcher(concepts, name) {
   const patterns = concepts?.[name];
   if (!Array.isArray(patterns) || !patterns.length) throw Error("Unknown finding concept: " + name);
-  const tests = patterns.map((p) => new RegExp(p, "i"));
+  const tests = patterns.map((pattern) => {
+    if (typeof pattern === "string") return { re: new RegExp(pattern, "i"), claimOnly: false };
+    if (typeof pattern?.claim !== "string" || !pattern.claim) throw Error("Invalid claim pattern: " + name);
+    return { re: new RegExp(pattern.claim, "i"), claimOnly: true };
+  });
   return (f) => {
-    const text = [f.title, f.cause, f.impact].join(" ").replace(/[-_]/g, " ");
-    return tests.every((re) => re.test(text));
+    const claim = [f.title, f.cause].join(" ").replace(/[-_]/g, " ");
+    const text = claim + " " + (f.impact ?? "").replace(/[-_]/g, " ");
+    return tests.every(({ re, claimOnly }) => re.test(claimOnly ? claim : text));
   };
 }
 

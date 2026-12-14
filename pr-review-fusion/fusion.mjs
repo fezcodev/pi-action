@@ -410,6 +410,7 @@ try {
 }
 
 const actualJudgeModel = judgeRes.outputs["model-used"] || judgeModel;
+setOutput("judge-model-used", actualJudgeModel);
 const modelLabel = formatModelLabel(
   surviving.map((r) => r.modelUsed),
   actualJudgeModel,

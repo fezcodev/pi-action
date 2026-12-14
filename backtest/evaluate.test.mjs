@@ -47,6 +47,18 @@ test("resolve dismissal by meaning and use actual comment checks, never guess a 
   assert.equal(result.dismissed[0].id, 7);
 });
 
+test("quoting intended behavior in the impact is not a second claim about the dismissed event order", () => {
+  const f = fixture(29);
+  const { dismiss, grade } = f.scenarios.seeded.rounds[0];
+  const [earlier, later] = f.scenarios.seeded.seed.findings;
+  const retained = { ...earlier, id: 1, impact: "Only a later app call may supersede a held end. Resources stay held." };
+  const repeated = { ...later, id: 9, key: "reworded" };
+  assert.equal(simulateDismissal([retained], f.concepts, dismiss).status, "absent");
+  assert.equal(simulateDismissal([retained, repeated], f.concepts, dismiss).id, 9);
+  assert.deepEqual(score([retained], f.concepts, grade).failures, []);
+  assert.deepEqual(score([retained, repeated], f.concepts, grade).failures, ["forbidden: appEnd"]);
+});
+
 test("sort full revisions, respect review cutoff, reject missing edits", () => {
   const createdAt = "2026-01-01T00:00:00Z",
     lastEditedAt = "2026-01-02T00:00:00Z";

@@ -206,6 +206,7 @@ test("offline replay uses git objects, not uncommitted changes, and reports expe
       "if (readFileSync('x.js','utf8') !== String(h.round)) process.exit(1);",
       "if (!process.env.PI_ACTION_PROMPT.includes(h.scope + ' scope')) process.exit(1);",
       "const slot = process.env.HOME.split('/').at(-2);",
+      "if (slot === 'judge' && (process.env.PI_ACTION_MODEL !== 'cpa/test-judge' || process.env.PI_ACTION_FALLBACK_MODELS)) process.exit(1);",
       "const scenario = existsSync(import.meta.dirname+'/failure') ? readFileSync(import.meta.dirname+'/failure','utf8') : '';",
       "setOutput('turns', '2');",
       "if (h.round === 1 && slot === 'reviewer-a') {",
@@ -237,6 +238,8 @@ test("offline replay uses git objects, not uncommitted changes, and reports expe
           "--sha",
           last,
           "--replay",
+          "--judge-model",
+          "test-judge",
           flag,
           path.join(cwd, name),
         ],
@@ -265,6 +268,7 @@ test("offline replay uses git objects, not uncommitted changes, and reports expe
     live.rows.map((r) => r.retries),
     [1, 0]
   );
+  assert.deepEqual(live.rows.map((r) => r.judgeUsed), ["cpa/test-judge", null]);
   assert.deepEqual(live.rows[0].reviewerVerdicts, ["request-changes", "request-changes"]);
 
   assert.deepEqual(

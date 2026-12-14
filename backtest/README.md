@@ -35,6 +35,9 @@ review contract, validation, lifecycle and publication planner. Requires `tar`, 
 CLI on PATH and provider extension as the action, `PI_ACTION_EXTENSION_DIR` (the directory
 containing the provider's `node_modules`), `PI_ACTION_CPA_BASE_URL` and `PI_ACTION_CPA_API_KEY`
 in the environment. `--models` accepts the action's slot syntax. `--cap` sets the round cap.
+Use `--judge-model MODEL` with `--live` to pin the verifier without judge fallbacks. This leaves
+reviewer slots untouched. Each row reports `judgeUsed` separately (null if synthesis was skipped).
+The default verifier is claude-opus-5-5 with gpt-6.2-sol fallback.
 
 Only use trusted repositories on an isolated runner with no other sensitive files or credentials.
 The model has read tools, not a filesystem sandbox. Each round uses a temporary `git archive`
@@ -94,6 +97,8 @@ open after the command, before the reviewer reassesses them.
 
 Output is JSON. Each named `concepts` entry lists case-insensitive regexes that must all match
 one finding's title, cause and impact combined (hyphens and underscores become spaces).
+Use `{"claim":"pattern"}` to require a match in the title or cause, not an impact statement
+that might contrast the bug with intended behavior. This also applies to dismissal matching.
 In each round's `grade`, a missing `required` concept or a matched `forbidden` concept fails
 that row and sets exit status 1. `allowed` concepts are optional. The report lists IDs by
 concept and leaves all unmatched findings `unadjudicated` for inspection, not presumed correct

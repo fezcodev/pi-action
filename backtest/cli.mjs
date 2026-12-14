@@ -39,9 +39,12 @@ const { values: args } = parseArgs({
     checkpoint: string,
     resume: string,
     models: string,
+    "judge-model": string,
     cap: string,
   },
 });
+const judge = args["judge-model"]?.trim();
+if (judge !== undefined && (!judge || !args.live)) throw Error("--judge-model requires --live and a model name");
 const fixture = args.fixture ? JSON.parse(readFileSync(args.fixture, "utf8")) : null;
 const repo = args.repo ?? fixture?.repo ?? "local/repo";
 if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) throw Error("Expected --repo owner/name");
@@ -151,8 +154,8 @@ function fusion({ pr, history, files, patch, delta, comments, grade }) {
           PI_FUSION_CONTEXT_DIR: input,
           PI_FUSION_WORK_DIR: work,
           PI_FUSION_MODELS: args.models ?? "claude-opus-5-5 | gpt-6.2-sol, gpt-6.2-sol | claude-opus-5-5",
-          PI_FUSION_JUDGE_MODEL: "claude-opus-5-5",
-          PI_FUSION_JUDGE_FALLBACK_MODELS: "gpt-6.2-sol",
+          PI_FUSION_JUDGE_MODEL: judge ?? "claude-opus-5-5",
+          PI_FUSION_JUDGE_FALLBACK_MODELS: judge ? "" : "gpt-6.2-sol",
           PI_FUSION_JUDGE_SKILL: path.join(root, "pr-review-fusion/skill"),
           PI_ACTION_SKILL: path.join(root, "pr-review/skill"),
           PI_ACTION_TOOLS: "read,grep,find,ls",
@@ -181,6 +184,7 @@ function fusion({ pr, history, files, patch, delta, comments, grade }) {
       reviewerVerdicts: outputs["reviewer-verdicts"]?.split(","),
       retries: Number(outputs["reviewer-retries"] ?? 0),
       models: outputs["model-used"],
+      judgeUsed: outputs["judge-model-used"] ?? null,
       repairs: Number(outputs["format-repairs"] ?? 0),
       reviewerTurns: [...log.matchAll(/in (\d+) turn\(s\)/g)].reduce((total, m) => total + Number(m[1]), 0),
     };
@@ -237,6 +241,7 @@ function replay() {
     fixture,
     scenario: args.scenario,
     models: args.models,
+    judge,
     pr: args.pr,
   });
   const seed = args.scenario && fixture?.scenarios?.[args.scenario]?.seed;
@@ -275,7 +280,7 @@ function replay() {
       patchBytes: Buffer.byteLength(delta ?? patch),
     };
     if (args.live || fixture) {
-      const { result, models, reviewerTurns, repairs, retries, reviewerVerdicts, candidateGrades } = args.live
+      const { result, models, judgeUsed, reviewerTurns, repairs, retries, reviewerVerdicts, candidateGrades } = args.live
         ? fusion({ pr, history, files, patch, delta, comments, grade: round.grade })
         : round;
       const answer = args.live ? result : scripted(round, history);
@@ -294,6 +299,7 @@ function replay() {
       else reviews.push(data);
       Object.assign(row, {
         models,
+        judgeUsed,
         reviewerTurns,
         repairs,
         retries,
