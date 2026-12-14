@@ -69,12 +69,8 @@ const list = () =>
   paginate(route + "/reviews?per_page=100").map((r) => ({ ...r, author: r.user.login, author_type: r.user.type }));
 function checkSnapshot(reviews) {
   const live = api("GET", route);
-  if (
-    live.state !== "open" ||
-    live.head.sha !== headSha ||
-    live.base.ref !== baseRef ||
-    live.base.sha !== snapshot.base_sha
-  ) {
+  // An advancing base branch doesn't trigger another run. The next checkpoint comparison forces a full review.
+  if (live.state !== "open" || live.head.sha !== headSha || live.base.ref !== baseRef) {
     warn(TITLE, "PR changed since review; not posting.");
     process.exit(0);
   }

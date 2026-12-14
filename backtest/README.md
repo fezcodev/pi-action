@@ -64,25 +64,37 @@ human decisions set `maintainers` to an array of logins, `at` on each round to i
 time, and `comments` on the round consuming them to records with `id`, `author`, `author_type`,
 `created_at`, `updated_at`, `body`. No live permissions are consulted for fixture identities.
 
-`descriptions` contains timestamped summaries of PR intent (`at`, `body`). On each round the
-latest eligible summary and comments created and last edited by `at` are supplied, not future
-edits. Supply `checks` on that round with `head_sha`, `name`, `completed_at` and `conclusion`.
-Only completed results on the exact SHA by the cutoff count. Without a cutoff this context is
-omitted. The included fixtures use the original review submission times as approximations;
-checks that finished during review may therefore be visible. These are curated descriptions,
-not verbatim transcripts. Historical lockfiles are available in the export, not an installation.
+Add `--github-descriptions` to a fixture run to import the full description history with gh.
+The importer checks creation and final edit times, completeness and the latest text against
+GitHub. It rejects truncated or ambiguous histories instead of backdating today's body. Older
+edits may contain removed text. Use only with trusted PRs. The import is in memory and its
+content is part of the checkpoint fingerprint. Without that flag, fixtures use curated
+`descriptions` (`at`, `body`). The report identifies the source and each revision time.
+
+Only the latest eligible description and comments created and last edited by the round's `at`
+are supplied. Supply `checks` with `head_sha`, `name`, `completed_at` and `conclusion`. Only
+completed results on the exact SHA by the cutoff count. Without a cutoff this context is
+omitted. The fixtures use original review submission times as approximations; checks that
+finished during review may therefore be visible. Historical lockfiles are available in the export, not an installation.
 
 `--scenario NAME` selects a fixture variant. Its rounds inherit a one-based `from` round and
 override selected fields. The dismissal scenario adds a simulated human decision on the same
-head after a later description edit. It fails if the command did not actually dismiss a finding.
-The picker scenario isolates the async menu regression. The seven-round #110 script recreates
-historical decisions; its live expectations additionally require spotting the picker regression
-and do not reward approving a head where that bug persists.
+head after a later description edit. A `dismiss` record supplies comment metadata, `reason`
+and a `target` concept. Exactly one prior open finding must match. Only then is its actual ID
+used in a normal dismissal command. An absent, ambiguous or rejected decision is reported as
+not exercised (nonzero exit), not as a successful dismissal. The picker scenario isolates
+the async menu regression.
 
-Output is JSON. Each `expect` property must equal the matching row field. Each `evidence` regex
-must match at least one finding's title, cause or impact. `exclude` patterns must not match.
-`liveExpect` and `liveEvidence` override the corresponding assertions for model runs. A mismatch sets exit status 1 and lists
-failures on that row. These checks are smoke tests, not semantic recall estimates. Compare reports
-from different revisions using the same fixture and model settings; inspect the actual findings,
-not just counts. Live output includes the model label, reviewer turns (not judge turns) and elapsed
-milliseconds. Neither preview nor scripted replay measures model quality.
+Output is JSON. Each named `concepts` entry lists case-insensitive regexes that must all match
+one finding's title, cause and impact combined (hyphens and underscores become spaces).
+In each round's `grade`, a missing `required` concept or a matched `forbidden` concept fails
+that row and sets exit status 1. `allowed` concepts are optional. The report lists IDs by
+concept and leaves all unmatched findings `unadjudicated` for inspection, not presumed correct
+or incorrect. These are wording heuristics, not semantic recall measurements. Only scripted
+runs check exact `expect` fields and use `scriptGrade` overrides (e.g. the #110 script replays
+historical decisions while live grading requires the picker regression from round two).
+
+Compare the actual findings using the same inputs and model settings. Live output includes
+model label, reviewer turns (not judge turns) and elapsed time. On fusion failure, stderr
+reports the head and available per-slot response shape, validation category and repair flag,
+not the raw response. Neither preview nor scripted replay measures model quality.

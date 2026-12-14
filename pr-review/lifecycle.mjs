@@ -7,7 +7,7 @@ const marker = /<!-- pi-review-v1:([A-Za-z0-9+/=]+) -->\s*$/;
 export const partialMarker = "<!-- pi-review-partial -->";
 
 export function checkpoint(reviews, bot) {
-  const ours = reviews.filter((r) => r.author === bot && r.author_type === "Bot" && r.body?.includes(REVIEW_MARKER));
+  const ours = reviews.filter((r) => bot && r.author === bot && r.body?.includes(REVIEW_MARKER));
   const latest = ours.findLast((r) => !r.body.includes(partialMarker));
   const match = latest?.body.match(marker);
   if (!match) return null;

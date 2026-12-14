@@ -232,7 +232,7 @@ runs:
         PI_EXPECTED_BASE: ${{ inputs.base-ref }}
         PI_FETCH_CHECKS: 'true'
         PI_CHECKS_TOKEN: ${{ inputs.repository == github.repository && github.token || '' }}
-        PI_REVIEW_BOT: ${{ steps.read-token.outputs.app-slug && format('{0}[bot]', steps.read-token.outputs.app-slug) || 'github-actions[bot]' }}
+        PI_REVIEW_BOT: ${{ steps.read-token.outputs.app-slug && format('{0}[bot]', steps.read-token.outputs.app-slug) || (inputs.github-token == github.token && 'github-actions[bot]') || 'resolve-viewer' }}
         PI_EVENT_PR: ${{ github.event.pull_request.number }}
         PI_EVENT_SHA: ${{ github.event.pull_request.head.sha }}
         PI_EVENT_BASE: ${{ github.event.pull_request.base.ref }}

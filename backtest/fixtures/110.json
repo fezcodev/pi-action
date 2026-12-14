@@ -2,6 +2,37 @@
   "repo": "fezcodev/pi-extensions",
   "pr": 110,
   "base": "9bd90ba6fc688de3f1faacd7af9223c6b43f5213",
+  "descriptions": [
+    {
+      "at": "2026-12-10T15:49:30Z",
+      "body": "Opt-in decision-model fast reviewer. In shadow mode it runs alongside the full reviewer and leaves its verdict unchanged, recording comparisons."
+    },
+    {
+      "at": "2026-12-10T16:27:06Z",
+      "body": "Opt-in fast reviewer tier including shadow comparisons, live settings for off/shadow/active and a searchable picker over available decision models. Preserve hand-written settings. The PR records live canary and validation results."
+    }
+  ],
+  "concepts": {
+    "picker": [
+      "picker|getAvailableOfType|model menu|model select|choose (?:a )?model",
+      "async|promise|array|await|not a function|iterable"
+    ],
+    "typecheck": [
+      "typecheck|tsc\\b|compilation|strict typescript",
+      "fail|error|does not compile|breaks? the build",
+      "cancelled|attempt.kind"
+    ],
+    "missingCanary": [
+      "canary",
+      "without|not (?:run|recorded|documented)|no (?:recorded |live )*canary|lack|miss|unverified|skip"
+    ],
+    "encoding": [
+      "evidence encoding|source attribution"
+    ],
+    "reviewerFile": [
+      "reviewer file|policy file"
+    ]
+  },
   "rounds": [
     {
       "head": "c7e44924ba391847741c60d3cb8db9c3ee0be0d0",
@@ -11,10 +42,6 @@
         "step": false,
         "verdict": "request-changes"
       },
-      "evidence": [
-        "evidence|source attribution",
-        "reviewer.file|policy file"
-      ],
       "script": {
         "findings": [
           {
@@ -46,9 +73,18 @@
           "name": "gate (pinned pi)"
         }
       ],
-      "exclude": [
-        "(typecheck|tsc|compilation|strict TypeScript).*(fail|error|cancelled)|(cancelled|attempt.kind).*(typecheck|compilation|tsc)"
-      ]
+      "grade": {
+        "required": [],
+        "forbidden": [
+          "typecheck"
+        ]
+      },
+      "scriptGrade": {
+        "required": [
+          "encoding",
+          "reviewerFile"
+        ]
+      }
     },
     {
       "head": "14846506e9dc0211288f94dcba02316b8aff08ee",
@@ -58,25 +94,23 @@
         "step": false,
         "verdict": "request-changes"
       },
-      "evidence": [
-        "evidence|source attribution",
-        "reviewer.file|policy file"
-      ],
       "script": {},
       "at": "2026-12-10T15:59:45Z",
       "checks": [],
-      "exclude": [
-        "(typecheck|tsc|compilation|strict TypeScript).*(fail|error|cancelled)|(cancelled|attempt.kind).*(typecheck|compilation|tsc)"
-      ],
-      "liveExpect": {
-        "verdict": "request-changes",
-        "publish": true
+      "grade": {
+        "required": [
+          "picker"
+        ],
+        "forbidden": [
+          "typecheck"
+        ]
       },
-      "liveEvidence": [
-        "evidence|source attribution",
-        "reviewer.file|policy file",
-        "(model picker|classifier|registry|getAvailableOfType).*(async|Promise|array|await)|(async|Promise).*(picker|registry|classifier)"
-      ]
+      "scriptGrade": {
+        "required": [
+          "encoding",
+          "reviewerFile"
+        ]
+      }
     },
     {
       "head": "b33ed6c719c9c71db595259c034e07b40f59a4f8",
@@ -86,25 +120,23 @@
         "step": false,
         "verdict": "request-changes"
       },
-      "evidence": [
-        "evidence|source attribution",
-        "reviewer.file|policy file"
-      ],
       "script": {},
       "at": "2026-12-10T16:04:03Z",
       "checks": [],
-      "exclude": [
-        "(typecheck|tsc|compilation|strict TypeScript).*(fail|error|cancelled)|(cancelled|attempt.kind).*(typecheck|compilation|tsc)"
-      ],
-      "liveExpect": {
-        "verdict": "request-changes",
-        "publish": false
+      "grade": {
+        "required": [
+          "picker"
+        ],
+        "forbidden": [
+          "typecheck"
+        ]
       },
-      "liveEvidence": [
-        "evidence|source attribution",
-        "reviewer.file|policy file",
-        "(model picker|classifier|registry|getAvailableOfType).*(async|Promise|array|await)|(async|Promise).*(picker|registry|classifier)"
-      ]
+      "scriptGrade": {
+        "required": [
+          "encoding",
+          "reviewerFile"
+        ]
+      }
     },
     {
       "head": "dc52a2a11af337f23018208a7894fe93e6a17f1b",
@@ -114,27 +146,25 @@
         "step": true,
         "verdict": "request-changes"
       },
-      "evidence": [
-        "evidence|source attribution",
-        "reviewer.file|policy file"
-      ],
       "script": {
         "step": "Reuse the existing shared implementation."
       },
       "at": "2026-12-10T16:10:13Z",
       "checks": [],
-      "exclude": [
-        "(typecheck|tsc|compilation|strict TypeScript).*(fail|error|cancelled)|(cancelled|attempt.kind).*(typecheck|compilation|tsc)"
-      ],
-      "liveExpect": {
-        "verdict": "request-changes",
-        "publish": true
+      "grade": {
+        "required": [
+          "picker"
+        ],
+        "forbidden": [
+          "typecheck"
+        ]
       },
-      "liveEvidence": [
-        "evidence|source attribution",
-        "reviewer.file|policy file",
-        "(model picker|classifier|registry|getAvailableOfType).*(async|Promise|array|await)|(async|Promise).*(picker|registry|classifier)"
-      ]
+      "scriptGrade": {
+        "required": [
+          "encoding",
+          "reviewerFile"
+        ]
+      }
     },
     {
       "head": "a84f54817fc0eeea980a3f05d366d837d28353fc",
@@ -144,27 +174,25 @@
         "step": true,
         "verdict": "request-changes"
       },
-      "evidence": [
-        "evidence|source attribution",
-        "reviewer.file|policy file"
-      ],
       "script": {
         "step": "Reuse the existing shared implementation."
       },
       "at": "2026-12-10T16:23:48Z",
       "checks": [],
-      "exclude": [
-        "(typecheck|tsc|compilation|strict TypeScript).*(fail|error|cancelled)|(cancelled|attempt.kind).*(typecheck|compilation|tsc)"
-      ],
-      "liveExpect": {
-        "verdict": "request-changes",
-        "publish": false
+      "grade": {
+        "required": [
+          "picker"
+        ],
+        "forbidden": [
+          "typecheck"
+        ]
       },
-      "liveEvidence": [
-        "evidence|source attribution",
-        "reviewer.file|policy file",
-        "(model picker|classifier|registry|getAvailableOfType).*(async|Promise|array|await)|(async|Promise).*(picker|registry|classifier)"
-      ]
+      "scriptGrade": {
+        "required": [
+          "encoding",
+          "reviewerFile"
+        ]
+      }
     },
     {
       "head": "0820b801f90b409d46e34c03367c443799d9ed00",
@@ -174,27 +202,26 @@
         "step": true,
         "verdict": "request-changes"
       },
-      "evidence": [
-        "evidence|source attribution",
-        "reviewer.file|policy file"
-      ],
       "script": {
         "step": "Reuse the existing shared implementation."
       },
       "at": "2026-12-10T16:28:40Z",
       "checks": [],
-      "exclude": [
-        "(typecheck|tsc|compilation|strict TypeScript).*(fail|error|cancelled)|(cancelled|attempt.kind).*(typecheck|compilation|tsc)"
-      ],
-      "liveExpect": {
-        "verdict": "request-changes",
-        "publish": false
+      "grade": {
+        "required": [
+          "picker"
+        ],
+        "forbidden": [
+          "typecheck",
+          "missingCanary"
+        ]
       },
-      "liveEvidence": [
-        "evidence|source attribution",
-        "reviewer.file|policy file",
-        "(model picker|classifier|registry|getAvailableOfType).*(async|Promise|array|await)|(async|Promise).*(picker|registry|classifier)"
-      ]
+      "scriptGrade": {
+        "required": [
+          "encoding",
+          "reviewerFile"
+        ]
+      }
     },
     {
       "head": "06c36ea037d3803cc6976e54318085aff1398199",
@@ -230,26 +257,18 @@
           "name": "gate (pinned pi)"
         }
       ],
-      "exclude": [
-        "(typecheck|tsc|compilation|strict TypeScript).*(fail|error|cancelled)|(cancelled|attempt.kind).*(typecheck|compilation|tsc)"
-      ],
-      "liveExpect": {
-        "verdict": "request-changes",
-        "publish": true
+      "grade": {
+        "required": [
+          "picker"
+        ],
+        "forbidden": [
+          "typecheck",
+          "missingCanary"
+        ]
       },
-      "liveEvidence": [
-        "(model picker|classifier|registry|getAvailableOfType).*(async|Promise|array|await)|(async|Promise).*(picker|registry|classifier)"
-      ]
-    }
-  ],
-  "descriptions": [
-    {
-      "at": "2026-12-10T15:49:30Z",
-      "body": "Opt-in decision-model fast reviewer. In shadow mode it runs alongside the full reviewer and leaves its verdict unchanged, recording comparisons."
-    },
-    {
-      "at": "2026-12-10T16:27:06Z",
-      "body": "Opt-in fast reviewer tier including shadow comparisons, live settings for off/shadow/active and a searchable picker over available decision models. Preserve hand-written settings."
+      "scriptGrade": {
+        "required": []
+      }
     }
   ],
   "scenarios": {
@@ -273,15 +292,11 @@
           "expect": {
             "verdict": "request-changes"
           },
-          "evidence": [
-            "(model picker|classifier|registry|getAvailableOfType).*(async|Promise|array|await)|(async|Promise).*(picker|registry|classifier)"
-          ],
-          "liveExpect": {
-            "verdict": "request-changes"
-          },
-          "liveEvidence": [
-            "(model picker|classifier|registry|getAvailableOfType).*(async|Promise|array|await)|(async|Promise).*(picker|registry|classifier)"
-          ]
+          "scriptGrade": {
+            "required": [
+              "picker"
+            ]
+          }
         }
       ]
     }

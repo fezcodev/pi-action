@@ -28,14 +28,14 @@ export function parseRoundCap(raw) {
 
 /**
  * Count this action's earlier review rounds from `reviews.json`. A round is one distinct
- * commit reviewed before `headSha`, so re-running on the same head adds none. Only Bot
- * reviews carrying the marker count; a person cannot move the count by quoting the marker.
+ * commit reviewed before `headSha`, so re-running on the same head adds none. Only the resolved
+ * posting identity counts; without it, retain the legacy Bot-only behavior.
  */
-export function reviewHistory(reviews, headSha, roundCap = DEFAULT_ROUND_CAP) {
+export function reviewHistory(reviews, headSha, roundCap = DEFAULT_ROUND_CAP, author) {
   const ours = (Array.isArray(reviews) ? reviews : [])
     .filter(
       (review) =>
-        review?.author_type === "Bot" &&
+        (author ? review?.author === author : review?.author_type === "Bot") &&
         typeof review.body === "string" &&
         review.body.includes(REVIEW_MARKER) &&
         typeof review.commit_id === "string" &&

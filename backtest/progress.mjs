@@ -13,6 +13,9 @@ export function progress({ checkpoint, resume, live }, inputs) {
   for (const source of [
     "cli.mjs",
     "progress.mjs",
+    "evaluate.mjs",
+    "descriptions.mjs",
+    "diagnostics.mjs",
     "../runner.mjs",
     "../lib/common.mjs",
     "../pr-review/contract.md",

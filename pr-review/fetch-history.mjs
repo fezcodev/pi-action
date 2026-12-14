@@ -39,7 +39,12 @@ if (!repo || !contextDir) {
 const readJson = (name) => JSON.parse(readFileSync(path.join(contextDir, name), "utf8"));
 const pr = readJson("pr.json");
 const headSha = String(pr.head_sha ?? "");
-const bot = env("PI_REVIEW_BOT");
+let bot = env("PI_REVIEW_BOT");
+if (bot === "resolve-viewer") {
+  const viewer = ghApi("graphql", ["-f", "query=query { viewer { login } }", "--jq", ".data.viewer.login"]);
+  bot = viewer.stdout?.trim();
+  if (viewer.status !== 0 || !bot || bot === "null") fail(TITLE, "Cannot identify the supplied github-token's review author.");
+}
 const reviews = readJson("reviews.json");
 if (process.env.PI_FETCH_CHECKS === "true") {
   const res = ghApi(
@@ -55,8 +60,8 @@ if (process.env.PI_FETCH_CHECKS === "true") {
   }
   writeFileSync(path.join(contextDir, "pr.json"), JSON.stringify(pr));
 }
-const ours = reviews.filter((r) => (!bot || r.author === bot) && !r.body?.includes(partialMarker));
-const history = reviewHistory(ours, headSha, roundCap);
+const ours = reviews.filter((r) => !r.body?.includes(partialMarker));
+const history = reviewHistory(ours, headSha, roundCap, bot);
 const previous = checkpoint(reviews, bot);
 const comments = existsSync(path.join(contextDir, "issue-comments.json")) ? readJson("issue-comments.json") : [];
 const permissions = new Map();

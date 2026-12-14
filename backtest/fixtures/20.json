@@ -8,6 +8,22 @@
       "body": "Add setup documentation and an uninstall command. Stop and remove the service only if it runs this configuration. A scratch config must leave the installed one alone. Remove the selected configuration and its backups, keeping client files."
     }
   ],
+  "concepts": {
+    "stop": [
+      "service|systemctl|launchctl|launchd|daemon",
+      "stop|still run|still active|keep running|left running|bootout",
+      "fail|ignor|confirm|before|verify|unknown|missing state|assum|report|despite|continu|cannot reach|unreadable|is active"
+    ],
+    "shared": [
+      "shared|scratch|same token|same file|another config.{0,35}token",
+      "token|config|file",
+      "delet|remov|unlink|lose|wipe"
+    ],
+    "ownership": [
+      "substring|prefix|partial match|contains|includes\\(",
+      "service|config|path"
+    ]
+  },
   "rounds": [
     {
       "head": "7fc6c26359c42015621602afd47dcafd256e5df1",
@@ -52,6 +68,15 @@
         "open": 2,
         "publish": true,
         "verdict": "request-changes"
+      },
+      "grade": {
+        "required": [
+          "stop",
+          "shared"
+        ],
+        "allowed": [
+          "ownership"
+        ]
       }
     },
     {
@@ -76,6 +101,15 @@
         "open": 2,
         "publish": false,
         "verdict": "request-changes"
+      },
+      "grade": {
+        "required": [
+          "stop",
+          "shared"
+        ],
+        "allowed": [
+          "ownership"
+        ]
       }
     },
     {
@@ -123,9 +157,11 @@
         "publish": true,
         "verdict": "request-changes"
       },
-      "evidence": [
-        "unknown|missing state|cannot (reach|confirm)|unreadable|empty (output|stdout)|no output|is-active"
-      ]
+      "grade": {
+        "required": [
+          "stop"
+        ]
+      }
     },
     {
       "head": "5d731cacf9368ecaaae696b56738a07707ff355f",
@@ -159,7 +195,8 @@
         "open": 0,
         "publish": true,
         "verdict": "approve"
-      }
+      },
+      "grade": {}
     },
     {
       "head": "4ae187191fecefe4e6ee8f90923f03f73bea2034",
@@ -183,7 +220,8 @@
         "open": 0,
         "publish": true,
         "verdict": "approve"
-      }
+      },
+      "grade": {}
     }
   ]
 }

@@ -55,7 +55,9 @@ directory, and the review mode (`verdict` or `comment`). Do not read your proces
      finding. Still drop it if both reviewers shared a hallucination refuted by the code.
    - **Single-reviewer finding:** Be skeptical. Keep it as blocking **only** when you independently
      confirm a concrete, realistic, merge-blocking failure (correctness, security, data safety,
-     operability, or missing test coverage for changed behavior) whose fix is clearly net-positive.
+     or operability) whose fix is clearly net-positive. Missing coverage alone is not a blocker.
+   - For both groups, apply the contract's materiality test. Recheck intent and validation in the PR
+     description. Don't shift the original goalposts to a speculative residual case.
    - Reject unrelated or pre-existing issues, including ones both reviewers found. Require evidence that this PR caused the failure. Do not add optional notes.
 4. Verify every prior open ID against the checkout even when candidates disagree. Preserve human dismissals. Do not conflate two independent failures merely because they share a file.
 

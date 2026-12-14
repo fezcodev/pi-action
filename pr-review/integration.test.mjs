@@ -42,13 +42,14 @@ const data = read('db.json');
 const pr = read('pr.json');
 const send = v => console.log(JSON.stringify(v));
 if (args[1] === 'graphql') {
-  if (args.some(a => a.includes('minimizeComment'))) fs.writeFileSync('collapsed','yes');
+  if (args.some(a => a.includes('viewer { login }'))) console.log('pi[bot]');
+  else if (args.some(a => a.includes('minimizeComment'))) fs.writeFileSync('collapsed','yes');
   else send({data:{repository:{pullRequest:{headRefOid:pr.head_sha, baseRefName:'main',reviews:{nodes:data.map(r => ({...r,id:r.node_id,databaseId:r.id,viewerDidAuthor:true,submittedAt:r.submitted_at,isMinimized:false}))}}}}});
 } else if (args.includes('--paginate')) data.forEach(send);
 else if (args[1].includes('/check-runs')) send([{name:'Test',conclusion:'success',completed_at:'2026-01-01T00:00:01Z',head_sha:pr.head_sha}]);
 else if (args[1].includes('/compare/')) console.log(args.includes('--jq') ? 'ahead' : 'delta');
 else if (args[2] === 'GET' && args[3].endsWith('permission')) send({permission:'write'});
-else if (args[2] === 'GET') send({state:'open',head:{sha:pr.head_sha},base:{ref:pr.base,sha:pr.base_sha}});
+else if (args[2] === 'GET') send({state:'open',head:{sha:pr.head_sha},base:{ref:pr.base,sha:'f'.repeat(40)}});
 else {
   const input = JSON.parse(fs.readFileSync(0,'utf8'));
   if (args[2] === 'PUT') data.at(-1).body = input.body;
@@ -71,7 +72,7 @@ else {
     save("issue-comments.json", comments);
     const env = {
       PATH: dir + path.delimiter + process.env.PATH,
-      PI_REVIEW_BOT: "pi[bot]",
+      PI_REVIEW_BOT: "resolve-viewer",
       PI_FETCH_CHECKS: "true",
       PI_REPO: "org/repo",
       PI_CONTEXT_DIR: dir,
@@ -163,6 +164,9 @@ test("offline replay uses git objects, not uncommitted changes, and reports expe
   for (const file of [
     "backtest/cli.mjs",
     "backtest/progress.mjs",
+    "backtest/evaluate.mjs",
+    "backtest/descriptions.mjs",
+    "backtest/diagnostics.mjs",
     "pr-review/evidence.mjs",
     "pr-review/skill/SKILL.md",
     "pr-review-fusion/skill/SKILL.md",
@@ -228,7 +232,7 @@ test("offline replay uses git objects, not uncommitted changes, and reports expe
     );
   assert.throws(
     () => invoke("--checkpoint"),
-    (e) => e.status === 1
+    (e) => e.status === 1 && /Fusion failed.*reviewer-a/.test(e.stderr) && !String(e.stderr).includes("fixture-only")
   );
   assert.equal(JSON.parse(readFileSync(path.join(cwd, "live.json"), "utf8")).rows.length, 1);
   writeFileSync(path.join(root, "continue"), "");

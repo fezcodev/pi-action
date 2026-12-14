@@ -5,6 +5,9 @@ import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
+import { githubDescriptions } from "./descriptions.mjs";
+import { score, simulateDismissal } from "./evaluate.mjs";
+import { failure } from "./diagnostics.mjs";
 import { progress } from "./progress.mjs";
 import { historicalContext } from "../pr-review/evidence.mjs";
 import { parseGithubOutput } from "../pr-review-fusion/fusion-lib.mjs";
@@ -21,6 +24,7 @@ const { values: args } = parseArgs({
     pr: string,
     replay: { type: "boolean" },
     live: { type: "boolean" },
+    "github-descriptions": { type: "boolean" },
     fixture: string,
     scenario: string,
     checkpoint: string,
@@ -121,32 +125,37 @@ function fusion({ pr, history, files, patch, delta, comments }) {
       write("review-guidance.md", git("show", `${pr.base_sha}:.github/pi/review.md`));
     }
     const output = path.join(temp, "outputs");
-    const log = execFileSync(process.execPath, [path.join(root, "pr-review-fusion/fusion.mjs")], {
-      cwd: tree,
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "pipe"],
-      env: {
-        PATH: process.env.PATH,
-        HOME: temp,
-        RUNNER_TEMP: temp,
-        GITHUB_OUTPUT: output,
-        GITHUB_STEP_SUMMARY: path.join(temp, "summary"),
-        PI_FUSION_REPO: repo,
-        PI_FUSION_PR: String(pr.number),
-        PI_FUSION_CONTEXT_DIR: input,
-        PI_FUSION_WORK_DIR: work,
-        PI_FUSION_MODELS: args.models ?? "claude-opus-5-5 | gpt-6.2-sol, gpt-6.2-sol | claude-opus-5-5",
-        PI_FUSION_JUDGE_MODEL: "claude-opus-5-5",
-        PI_FUSION_JUDGE_FALLBACK_MODELS: "gpt-6.2-sol",
-        PI_FUSION_JUDGE_SKILL: path.join(root, "pr-review-fusion/skill"),
-        PI_ACTION_SKILL: path.join(root, "pr-review/skill"),
-        PI_ACTION_TOOLS: "read,grep,find,ls",
-        PI_ACTION_ON_RATE_LIMIT: "fail",
-        PI_ACTION_EXTENSION_DIR: path.resolve(process.env.PI_ACTION_EXTENSION_DIR),
-        PI_ACTION_CPA_API_KEY: process.env.PI_ACTION_CPA_API_KEY,
-        PI_ACTION_CPA_BASE_URL: process.env.PI_ACTION_CPA_BASE_URL,
-      },
-    });
+    let log;
+    try {
+      log = execFileSync(process.execPath, [path.join(root, "pr-review-fusion/fusion.mjs")], {
+        cwd: tree,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+        env: {
+          PATH: process.env.PATH,
+          HOME: temp,
+          RUNNER_TEMP: temp,
+          GITHUB_OUTPUT: output,
+          GITHUB_STEP_SUMMARY: path.join(temp, "summary"),
+          PI_FUSION_REPO: repo,
+          PI_FUSION_PR: String(pr.number),
+          PI_FUSION_CONTEXT_DIR: input,
+          PI_FUSION_WORK_DIR: work,
+          PI_FUSION_MODELS: args.models ?? "claude-opus-5-5 | gpt-6.2-sol, gpt-6.2-sol | claude-opus-5-5",
+          PI_FUSION_JUDGE_MODEL: "claude-opus-5-5",
+          PI_FUSION_JUDGE_FALLBACK_MODELS: "gpt-6.2-sol",
+          PI_FUSION_JUDGE_SKILL: path.join(root, "pr-review-fusion/skill"),
+          PI_ACTION_SKILL: path.join(root, "pr-review/skill"),
+          PI_ACTION_TOOLS: "read,grep,find,ls",
+          PI_ACTION_ON_RATE_LIMIT: "fail",
+          PI_ACTION_EXTENSION_DIR: path.resolve(process.env.PI_ACTION_EXTENSION_DIR),
+          PI_ACTION_CPA_API_KEY: process.env.PI_ACTION_CPA_API_KEY,
+          PI_ACTION_CPA_BASE_URL: process.env.PI_ACTION_CPA_BASE_URL,
+        },
+      });
+    } catch (error) {
+      throw failure(work, pr.head_sha, error.status, history, files);
+    }
     const outputs = parseGithubOutput(readFileSync(output, "utf8"));
     return {
       result: outputs.result,
@@ -169,6 +178,10 @@ function scripted(round, history) {
 }
 
 function replay() {
+  if (args["github-descriptions"]) {
+    if (!fixture || args.pr || repo !== fixture.repo) throw Error("Use --github-descriptions with a matching fixture");
+    fixture.descriptions = githubDescriptions(repo, fixture.pr);
+  }
   const rounds = sequence();
   if (!rounds.length) throw Error("Empty replay");
   const base = resolve(args.base ?? fixture?.base ?? git("rev-parse", `${resolve(rounds[0].head)}^1`).trim());
@@ -190,7 +203,12 @@ function replay() {
   for (const round of rounds.slice(rows.length)) {
     const head = heads[rows.length];
     const start = Date.now();
-    const { comments, ...evidence } = historicalContext(fixture, round, head);
+    const previous = checkpoint(reviews, bot);
+    const simulation = round.dismiss && simulateDismissal(previous?.open ?? [], fixture.concepts, round.dismiss);
+    const context = simulation?.comment
+      ? { ...round, comments: [...(round.comments ?? []), simulation.comment] }
+      : round;
+    const { comments, ...evidence } = historicalContext(fixture, context, head);
     const pr = {
       head_sha: head,
       base_sha: base,
@@ -199,7 +217,6 @@ function replay() {
       ...evidence,
     };
     const { files, patch } = snapshot(git("merge-base", base, head).trim(), head);
-    const previous = checkpoint(reviews, bot);
     const prior = priorFindings(previous, comments, (login) => fixture?.maintainers?.includes(login));
     const history = prepareHistory(reviewHistory(reviews, head, cap), pr, previous, prior, bot);
     const last = history.last_reviewed_sha;
@@ -246,15 +263,21 @@ function replay() {
         findings: plan.state.open,
         step: Boolean(plan.state.step),
       });
-      const expected = (args.live && round.liveExpect) || round.expect || {};
-      const failures = Object.entries(expected)
-        .filter(([key, value]) => row[key] !== value)
-        .map(([key]) => key);
-      const matches = (pattern) =>
-        row.findings.some((f) => new RegExp(pattern, "i").test([f.title, f.cause, f.impact].join(" ")));
-      for (const pattern of (args.live && round.liveEvidence) || round.evidence || [])
-        if (!matches(pattern)) failures.push(pattern);
-      for (const pattern of round.exclude ?? []) if (matches(pattern)) failures.push("unexpected: " + pattern);
+      const rules = args.live ? round.grade : round.scriptGrade ?? round.grade;
+      const { grades, failures } = score(row.findings, fixture?.concepts, rules);
+      row.grades = grades;
+      if (!args.live) {
+        for (const [key, value] of Object.entries(round.expect ?? {})) if (row[key] !== value) failures.push(key);
+      }
+      if (simulation) {
+        const { comment, ...decision } = simulation;
+        if (comment)
+          decision.status = prior.dismissed.some((f) => f.comment === comment.id && f.id === decision.id)
+            ? "accepted"
+            : "rejected";
+        row.simulation = decision;
+        if (decision.status !== "accepted") failures.push("dismissal not exercised: " + decision.status);
+      }
       if (failures.length) {
         row.failures = failures;
         process.exitCode = 1;
@@ -270,6 +293,7 @@ function replay() {
         base,
         mode,
         scenario: args.scenario ?? null,
+        descriptions: args["github-descriptions"] ? "github" : fixture?.descriptions ? "fixture" : "none",
         omitted: [
           "future reviews",
           "live conversation",
@@ -293,6 +317,6 @@ try {
   }
   replay();
 } catch (error) {
-  console.error(error.cmd ? "Replay subprocess failed: " + error.cmd.split(" ")[0] : error.message);
+  console.error(error.cmd ? "Replay subprocess failed" : error.message);
   process.exitCode = 1;
 }

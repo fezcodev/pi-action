@@ -58,8 +58,7 @@ Look for, in priority order:
    transactions, irreversible operations without a guard.
 4. **Operability**: config, env vars, or dependency changes that break deploys, CI, or installs;
    versions bumped in one place but not another.
-5. **Tests**: behavior changed in a way the PR's own tests do not cover, when the repo has tests for
-   that area.
+5. **Tests**: use coverage to check a suspected failure. A missing test alone is not a blocker.
 
 Ignore style, formatting, naming, comment wording, and documentation gaps (unless the docs are now
 wrong in a way that will mislead someone). Linters and humans own those.
