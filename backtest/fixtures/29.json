@@ -128,6 +128,58 @@
     }
   ],
   "scenarios": {
+    "seeded": {
+      "seed": {
+        "at": "2026-11-26T18:08:50Z",
+        "findings": [
+          {
+            "key": "app-call-clears-later-turn-end",
+            "path": "src/session.mjs",
+            "line": 169,
+            "title": "An app call can discard a client turn-end that arrives right after it",
+            "cause": "callTool awaits loadCatalog before clearing endAfterCalls. A client end arriving during that await is saved, then erased when the original call resumes.",
+            "impact": "The client ends a turn but its resources remain held until idle cleanup.",
+            "fix": "Only replace an end that predates the call."
+          },
+          {
+            "key": "next-call-drops-turn-end",
+            "path": "src/session.mjs",
+            "line": 169,
+            "title": "A later app call drops a held turn end",
+            "cause": "A second app call resets endAfterCalls before the earlier call finishes.",
+            "impact": "The prior turn end is never forwarded to the engine.",
+            "fix": "Send a held end before dispatching a subsequent app call."
+          }
+        ]
+      },
+      "rounds": [
+        {
+          "from": 3,
+          "at": "2026-11-26T18:10:00Z",
+          "script": {},
+          "expect": {
+            "accepted": 1,
+            "dismissed": 1,
+            "open": 1,
+            "publish": true
+          },
+          "dismiss": {
+            "id": 1001,
+            "author": "fixture-maintainer",
+            "author_type": "User",
+            "created_at": "2026-11-26T18:09:30Z",
+            "updated_at": "2026-11-26T18:09:30Z",
+            "target": "appEnd",
+            "reason": "Intentional: only a new app call supersedes a held end."
+          },
+          "grade": {
+            "forbidden": [
+              "appEnd"
+            ]
+          }
+        }
+      ]
+    },
     "dismissal": {
       "rounds": [
         {

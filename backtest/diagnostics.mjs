@@ -35,7 +35,7 @@ export function failure(work, head, status, history, files) {
   const dir = path.join(work, "runs");
   const slots = {};
   try {
-    for (const slot of readdirSync(dir).filter((s) => /^(judge|reviewer-[a-z])$/.test(s))) {
+    for (const slot of readdirSync(dir).filter((s) => /^(judge|reviewer-(?:[a-z]|\d+)(?:-retry)?)$/.test(s))) {
       const output = readFileSync(path.join(dir, slot, "github-output.txt"), "utf8");
       slots[slot] = shape(parseGithubOutput(output), history, files);
     }

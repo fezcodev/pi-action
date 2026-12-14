@@ -1,7 +1,16 @@
 #!/usr/bin/env node
 // Read-only replay: no apply step, no write token, no current PR body or future comments.
 import { execFileSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  copyFileSync,
+  existsSync,
+  readdirSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
@@ -11,7 +20,7 @@ import { failure } from "./diagnostics.mjs";
 import { progress } from "./progress.mjs";
 import { historicalContext } from "../pr-review/evidence.mjs";
 import { parseGithubOutput } from "../pr-review-fusion/fusion-lib.mjs";
-import { checkpoint, prepareHistory, priorFindings, publication, scope } from "../pr-review/lifecycle.mjs";
+import { assess, checkpoint, prepareHistory, priorFindings, publication, scope } from "../pr-review/lifecycle.mjs";
 import { parseRoundCap, reviewHistory } from "../pr-review/review.mjs";
 
 const string = { type: "string" };
@@ -94,7 +103,7 @@ function snapshot(base, head) {
   return { files, patch: diff(base, head) };
 }
 
-function fusion({ pr, history, files, patch, delta, comments }) {
+function fusion({ pr, history, files, patch, delta, comments, grade }) {
   const temp = mkdtempSync(path.join(tmpdir(), "pi-replay-"));
   try {
     const tree = path.join(temp, "tree");
@@ -157,8 +166,20 @@ function fusion({ pr, history, files, patch, delta, comments }) {
       throw failure(work, pr.head_sha, error.status, history, files);
     }
     const outputs = parseGithubOutput(readFileSync(output, "utf8"));
+    // Grade only after the verifier exits. Neither it nor the reviewers see fixture labels.
+    const candidates = path.join(work, "candidates");
+    const candidateGrades = {};
+    if (grade && existsSync(candidates)) {
+      for (const file of readdirSync(candidates).filter((name) => /^reviewer-(?:[a-z]|\d+)\.md$/.test(name))) {
+        const { open } = assess(readFileSync(path.join(candidates, file), "utf8"), history, files);
+        candidateGrades[file] = score(open, fixture.concepts, grade).grades;
+      }
+    }
     return {
       result: outputs.result,
+      candidateGrades,
+      reviewerVerdicts: outputs["reviewer-verdicts"]?.split(","),
+      retries: Number(outputs["reviewer-retries"] ?? 0),
       models: outputs["model-used"],
       repairs: Number(outputs["format-repairs"] ?? 0),
       reviewerTurns: [...log.matchAll(/in (\d+) turn\(s\)/g)].reduce((total, m) => total + Number(m[1]), 0),
@@ -175,6 +196,25 @@ function scripted(round, history) {
   return (
     "VERDICT: " + (findings.length ? "request-changes" : "approve") + "\n" + JSON.stringify({ findings, fixed, step })
   );
+}
+
+// A synthetic same-head checkpoint, not a model round or a counted publication.
+function seedReview(seed, head, base, bot, cap, first) {
+  if (!(Date.parse(seed.at) < Date.parse(first.at)) || !seed.findings?.length) throw Error("Invalid seed review");
+  const pr = { head_sha: head, base_sha: base, base: "snapshot" };
+  const history = prepareHistory(reviewHistory([], head, cap), pr, null, priorFindings(null, []), bot);
+  const { files } = snapshot(git("merge-base", base, head).trim(), head);
+  const result = scripted({ script: { findings: seed.findings } }, history);
+  const { body } = publication({ history, pr, files, result, mode: "verdict", repo });
+  return {
+    state: "CHANGES_REQUESTED",
+    commit_id: head,
+    body,
+    author_type: "Bot",
+    author: bot,
+    id: 1,
+    submitted_at: seed.at,
+  };
 }
 
 function replay() {
@@ -199,6 +239,8 @@ function replay() {
     models: args.models,
     pr: args.pr,
   });
+  const seed = args.scenario && fixture?.scenarios?.[args.scenario]?.seed;
+  if (seed && !reviews.length) reviews.push(seedReview(seed, heads[0], base, bot, cap, rounds[0]));
   if (rows.some((r) => r.failures?.length)) process.exitCode = 1;
   for (const round of rounds.slice(rows.length)) {
     const head = heads[rows.length];
@@ -233,8 +275,8 @@ function replay() {
       patchBytes: Buffer.byteLength(delta ?? patch),
     };
     if (args.live || fixture) {
-      const { result, models, reviewerTurns, repairs } = args.live
-        ? fusion({ pr, history, files, patch, delta, comments })
+      const { result, models, reviewerTurns, repairs, retries, reviewerVerdicts, candidateGrades } = args.live
+        ? fusion({ pr, history, files, patch, delta, comments, grade: round.grade })
         : round;
       const answer = args.live ? result : scripted(round, history);
       const plan = publication({ history, pr, files, result: answer, mode: "verdict", repo });
@@ -254,6 +296,9 @@ function replay() {
         models,
         reviewerTurns,
         repairs,
+        retries,
+        reviewerVerdicts,
+        candidateGrades,
         verdict: plan.verdict,
         publish: !plan.reuse,
         open: plan.state.open.length,
@@ -275,7 +320,7 @@ function replay() {
           decision.status = prior.dismissed.some((f) => f.comment === comment.id && f.id === decision.id)
             ? "accepted"
             : "rejected";
-        row.simulation = decision;
+        row.simulation = { ...decision, remaining: prior.open.map((f) => f.id) };
         if (decision.status !== "accepted") failures.push("dismissal not exercised: " + decision.status);
       }
       if (failures.length) {
@@ -300,7 +345,8 @@ function replay() {
           "original push boundaries",
           ...(fixture?.descriptions ? [] : ["PR description"]),
         ],
-        publications: reviews.length,
+        seeded: Boolean(seed),
+        publications: rows.filter((r) => r.publish).length,
         rows,
       },
       null,

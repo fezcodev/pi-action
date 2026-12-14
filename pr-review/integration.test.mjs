@@ -139,12 +139,12 @@ test("offline replay uses git objects, not uncommitted changes, and reports expe
       { head: last, result: answer([], [1]), expect: { open: 0 } },
     ],
   };
-  const replay = () => {
+  const replay = (...args) => {
     writeFileSync(path.join(cwd, "test.json"), JSON.stringify(fixture));
     return JSON.parse(
       execFileSync(
         process.execPath,
-        [path.resolve(import.meta.dirname, "../backtest/cli.mjs"), "--fixture", "test.json"],
+        [path.resolve(import.meta.dirname, "../backtest/cli.mjs"), "--fixture", "test.json", ...args],
         { cwd, encoding: "utf8" }
       )
     );
@@ -158,6 +158,17 @@ test("offline replay uses git objects, not uncommitted changes, and reports expe
   fixture.rounds[1].expect.open = 5;
   assert.throws(replay, (e) => e.status === 1 && JSON.parse(e.stdout).rows[1].failures[0] === "open");
   assert.equal(readFileSync(path.join(cwd, "x.js"), "utf8"), "uncommitted");
+
+  const scenario = JSON.parse(readFileSync(new URL("../backtest/fixtures/29.json", import.meta.url)));
+  scenario.base = base;
+  scenario.rounds[2].head = last;
+  for (const f of scenario.scenarios.seeded.seed.findings) f.path = "x.js";
+  Object.assign(fixture, scenario);
+  const seeded = replay("--scenario", "seeded", "--checkpoint", "seed.json");
+  assert.equal(seeded.seeded, true);
+  assert.equal(seeded.publications, 1);
+  assert.deepEqual(seeded.rows[0].simulation, { target: "appEnd", status: "accepted", id: 2, remaining: [1] });
+  assert.deepEqual(replay("--scenario", "seeded", "--resume", "seed.json"), seeded);
 
   // Exercise the actual CLI + fusion processes, but replace only the model boundary.
   const root = path.join(cwd, "engine");
@@ -194,15 +205,27 @@ test("offline replay uses git objects, not uncommitted changes, and reports expe
       "if (existsSync('test.json') || existsSync('.git') || process.env.GH_TOKEN) process.exit(1);",
       "if (readFileSync('x.js','utf8') !== String(h.round)) process.exit(1);",
       "if (!process.env.PI_ACTION_PROMPT.includes(h.scope + ' scope')) process.exit(1);",
+      "const slot = process.env.HOME.split('/').at(-2);",
+      "const scenario = existsSync(import.meta.dirname+'/failure') ? readFileSync(import.meta.dirname+'/failure','utf8') : '';",
+      "setOutput('turns', '2');",
+      "if (h.round === 1 && slot === 'reviewer-a') {",
+      "  if (scenario === 'budget') setOutput('turns', '40');",
+      "  setOutput('result', 'VERDICT: request-changes\\n{'); process.exit(0);",
+      "}",
+      "if (slot === 'reviewer-a-retry') {",
+      "  if (process.env.PI_ACTION_MAX_TURNS !== '38' || !(Number(process.env.PI_ACTION_TIMEOUT_MINUTES) <= 20)) process.exit(1);",
+      "  if (scenario === 'quota') { setOutput('rate-limited','true'); process.exit(0); }",
+      "  if (scenario === 'flip') { setOutput('result','VERDICT: approve'); process.exit(0); }",
+      "  if (scenario === 'schema') { setOutput('result','VERDICT: request-changes\\n{}'); process.exit(0); }",
+      "}",
       'setOutput("result", h.round === 1 ? ' +
         JSON.stringify(answer([bug])) +
         " : " +
         JSON.stringify(answer([], [1])) +
         ");",
-      'setOutput("turns", "2");',
     ].join("\n")
   );
-  const invoke = (flag) =>
+  const invoke = (flag, name = "live.json") =>
     JSON.parse(
       execFileSync(
         process.execPath,
@@ -215,7 +238,7 @@ test("offline replay uses git objects, not uncommitted changes, and reports expe
           last,
           "--replay",
           flag,
-          path.join(cwd, "live.json"),
+          path.join(cwd, name),
         ],
         {
           cwd,
@@ -237,13 +260,27 @@ test("offline replay uses git objects, not uncommitted changes, and reports expe
   assert.equal(JSON.parse(readFileSync(path.join(cwd, "live.json"), "utf8")).rows.length, 1);
   writeFileSync(path.join(root, "continue"), "");
   const live = invoke("--resume");
-  assert.equal(readFileSync(path.join(root, "trace"), "utf8").match(/1/g).length, 3); // two reviewers and judge, once
+  assert.equal(readFileSync(path.join(root, "trace"), "utf8").match(/1/g).length, 4); // two reviewers, one retry, one judge
+  assert.deepEqual(
+    live.rows.map((r) => r.retries),
+    [1, 0]
+  );
+  assert.deepEqual(live.rows[0].reviewerVerdicts, ["request-changes", "request-changes"]);
 
   assert.deepEqual(
     live.rows.map((row) => [row.open, row.fixed, row.reviewerTurns]),
     [
-      [1, 0, 4],
+      [1, 0, 6],
       [0, 1, 4],
     ]
   );
+  for (const reason of ["quota", "flip", "schema", "budget"]) {
+    writeFileSync(path.join(root, "failure"), reason);
+    writeFileSync(path.join(root, "trace"), "");
+    assert.throws(
+      () => invoke("--checkpoint", reason + ".json"),
+      (e) => e.status === 1 && /Fusion failed/.test(e.stderr)
+    );
+    assert.equal(readFileSync(path.join(root, "trace"), "utf8"), reason === "budget" ? "11" : "111");
+  }
 });

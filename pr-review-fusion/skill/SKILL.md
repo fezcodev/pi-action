@@ -56,6 +56,9 @@ directory, and the review mode (`verdict` or `comment`). Do not read your proces
    - **Single-reviewer finding:** Be skeptical. Keep it as blocking **only** when you independently
      confirm a concrete, realistic, merge-blocking failure (correctness, security, data safety,
      or operability) whose fix is clearly net-positive. Missing coverage alone is not a blocker.
+   - Reconstruct the event order in each proposed failure. An uncommon but legal sequence can be
+     material. Check whether the operation that consumes or resets state actually owns that state.
+     Reject the claim if ordering guarantees or guards rule it out, not just because tests are green.
    - For both groups, apply the contract's materiality test. Recheck intent and validation in the PR
      description. Don't shift the original goalposts to a speculative residual case.
    - Reject unrelated or pre-existing issues, including ones both reviewers found. Require evidence that this PR caused the failure. Do not add optional notes.

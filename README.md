@@ -153,10 +153,13 @@ synthesizes their findings into a single review. Copy
 - **Independent parallel passes:** each reviewer runs with its own `HOME` and temp directory to
   prevent cache and output collisions (same runner/OS user, not a filesystem sandbox); reviewers
   after the first receive a deterministically reordered active patch so they do not fixate on the
-  same first file.
+  same first file. Reviewers alternate between tracing caller behavior and state transitions.
 - **Short-circuit fast path:** unanimous clean approvals skip synthesis completely (zero judge
   calls). A surviving reviewer can post if another slot fails to run or exhausts quota. Malformed
-  review answers stop publication instead of silently dropping possible findings.
+  reviewer answers get one independent retry of that slot within its remaining turns and time.
+  This is separate from tool-free JSON formatting. An invalid answer followed by a failed retry,
+  or an attempted approval replacing an invalid change request, stops publication. The verifier
+  never retries a decision.
 - **Skeptical verifier synthesis:** when 2+ reviewers survive and at least one raises a
   blocker, `judge-model` (default `cpa/claude-opus-5-5`, falling back to `cpa/gpt-6.2-sol`)
   verifies the anonymized reports against the checkout. If the judge exhausts quota, respect

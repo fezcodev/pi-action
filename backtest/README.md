@@ -19,6 +19,7 @@ node backtest/cli.mjs --checkout ../pi-extensions --fixture backtest/fixtures/11
 node backtest/cli.mjs --checkout ../computer-use-bridge --fixture backtest/fixtures/20.json
 node backtest/cli.mjs --checkout ../computer-use-bridge --fixture backtest/fixtures/29.json
 node backtest/cli.mjs --checkout ../computer-use-bridge --fixture backtest/fixtures/29.json --scenario dismissal
+node backtest/cli.mjs --checkout ../computer-use-bridge --fixture backtest/fixtures/29.json --scenario seeded
 ```
 
 A preview reports patch sizes and files, not verdicts. Without answers there is no incremental
@@ -85,6 +86,12 @@ used in a normal dismissal command. An absent, ambiguous or rejected decision is
 not exercised (nonzero exit), not as a successful dismissal. The picker scenario isolates
 the async menu regression.
 
+The separate `seeded` scenario starts with two synthetic findings on the same line in opposite
+event orders. It tests the decision without depending on discovery. A scenario's `seed` supplies
+an earlier `at` and `findings` for the first head. The planner builds a real checkpoint but counts
+neither a model round nor a publication for it. Check `simulation.remaining` for the IDs still
+open after the command, before the reviewer reassesses them.
+
 Output is JSON. Each named `concepts` entry lists case-insensitive regexes that must all match
 one finding's title, cause and impact combined (hyphens and underscores become spaces).
 In each round's `grade`, a missing `required` concept or a matched `forbidden` concept fails
@@ -95,6 +102,8 @@ runs check exact `expect` fields and use `scriptGrade` overrides (e.g. the #110 
 historical decisions while live grading requires the picker regression from round two).
 
 Compare the actual findings using the same inputs and model settings. Live output includes
-model label, reviewer turns (not judge turns) and elapsed time. On fusion failure, stderr
+model label, reviewer turns (not judge turns), elapsed time, format repairs and reviewer
+retries. `reviewerVerdicts` shows each slot's outcome. For graded rounds that reached synthesis,
+`candidateGrades` scores the individual inputs separately without affecting pass/fail. On fusion failure, stderr
 reports the head and available per-slot response shape, validation category and repair flag,
 not the raw response. Neither preview nor scripted replay measures model quality.
