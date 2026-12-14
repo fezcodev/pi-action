@@ -66,10 +66,8 @@ inputs:
     default: ''
   round-cap:
     description: >-
-      Review rounds (distinct commits reviewed) before the reviewer stops re-reviewing code earlier
-      rounds saw. Later rounds review only the commits since the last review, post no optional
-      notes, and ask the author to rethink the approach if blocking issues remain. Whole number
-      from 1 to 20.
+      Rounds before targeted verification and a one-time suggestion to rethink persistent
+      blockers. Incremental review starts with the first reliable delta. Whole number from 1 to 20.
     required: false
     default: '3'
   github-token:
@@ -83,6 +81,10 @@ inputs:
     description: 'GitHub App Client ID. When set, the review posts as <app-slug>[bot]; an agent given bash also gets a read-only App token for gh.'
     required: false
     default: ''
+  app-checks-read:
+    description: 'Cross-repository App reviews only: request checks: read on the prefetch token. Requires the installation grant.'
+    required: false
+    default: 'false'
   app-private-key:
     description: 'GitHub App private key. Required when app-client-id is set.'
     required: false
@@ -153,10 +155,10 @@ outputs:
     description: '`approve` or `request-changes`, as judged by the agent.'
     value: ${{ steps.apply.outputs.verdict }}
   event:
-    description: 'Review event actually posted: APPROVE, REQUEST_CHANGES or COMMENT.'
+    description: 'APPROVE, REQUEST_CHANGES or COMMENT; empty when retaining the existing review.'
     value: ${{ steps.apply.outputs.event }}
   review-url:
-    description: 'URL of the posted review.'
+    description: 'URL of the posted or retained review.'
     value: ${{ steps.apply.outputs.review-url }}
   model-used:
     description: 'The model that produced the review.'
@@ -221,6 +223,7 @@ runs:
         skip-token-revoke: ${{ !contains(inputs.tools, 'bash') }}
         permission-contents: read
         permission-issues: read
+        permission-checks: ${{ inputs.repository != github.repository && inputs.app-checks-read == 'true' && 'read' || '' }}
         permission-pull-requests: read
 
     - name: Fetch the pull request
@@ -232,6 +235,9 @@ runs:
         PI_PR: ${{ inputs.pr-number }}
         PI_EXPECTED_SHA: ${{ inputs.head-sha }}
         PI_EXPECTED_BASE: ${{ inputs.base-ref }}
+        PI_FETCH_CHECKS: ${{ (inputs.repository == github.repository || inputs.app-client-id == '' || inputs.app-checks-read == 'true') && 'true' || 'false' }}
+        PI_CHECKS_TOKEN: ${{ inputs.repository == github.repository && github.token || '' }}
+        PI_REVIEW_BOT: ${{ steps.read-token.outputs.app-slug && format('{0}[bot]', steps.read-token.outputs.app-slug) || (inputs.github-token == github.token && 'github-actions[bot]') || 'resolve-viewer' }}
         PI_EVENT_PR: ${{ github.event.pull_request.number }}
         PI_EVENT_SHA: ${{ github.event.pull_request.head.sha }}
         PI_EVENT_BASE: ${{ github.event.pull_request.base.ref }}
@@ -278,11 +284,11 @@ runs:
               "$work/in/files.json" > "$work/in/diff.patch"
           fi
           gh api --paginate "repos/${PI_REPO}/pulls/${PI_PR}/reviews?per_page=100" \
-            --jq '.[] | {author: .user.login, author_type: .user.type, author_association, state, submitted_at, commit_id, body}' | jq -s . > "$work/in/reviews.json"
+            --jq '.[] | {id, author: .user.login, author_type: .user.type, author_association, state, submitted_at, commit_id, body}' | jq -s . > "$work/in/reviews.json"
           gh api --paginate "repos/${PI_REPO}/pulls/${PI_PR}/comments?per_page=100" \
             --jq '.[] | {author: .user.login, author_type: .user.type, author_association, path, line, body, created_at}' | jq -s . > "$work/in/review-comments.json"
           if ! (gh api --paginate "repos/${PI_REPO}/issues/${PI_PR}/comments?per_page=100" \
-            --jq '.[] | {author: .user.login, author_type: .user.type, author_association, body, created_at}' | jq -s .) > "$work/in/issue-comments.json" 2>/dev/null; then
+            --jq '.[] | {id, author: .user.login, author_type: .user.type, author_association, body, created_at, updated_at}' | jq -s .) > "$work/in/issue-comments.json" 2>/dev/null; then
             echo '[]' > "$work/in/issue-comments.json"
             echo "::warning title=pi-pr-review::Could not fetch PR conversation comments; continuing without them."
           fi
@@ -299,6 +305,7 @@ runs:
           echo "head-sha=${sha}"
           echo "base-ref=$(jq -r .base "$work/in/pr.json")"
           echo "partial-diff=${partial}"
+          if [[ "$run" == true ]]; then echo "scope=$(jq -r .scope "$work/in/review-history.json")"; fi
           echo "in=${work}/in"
         } >> "$GITHUB_OUTPUT"
 
@@ -341,7 +348,7 @@ runs:
         # environment, which holds the gateway key.
         PI_ACTION_PROMPT: >-
           Review pull request #${{ inputs.pr-number }} in ${{ inputs.repository }} following the
-          pr-review skill, and end with your verdict message. The prefetched context directory is
+          pr-review skill in ${{ steps.gate.outputs.scope }} scope, and end with your verdict message. The prefetched context directory is
           ${{ steps.gate.outputs.in }}. Review mode: ${{ inputs.mode }}.
         PI_ACTION_PROMPT_FILE: ''
         PI_ACTION_SKILL: ${{ github.action_path }}/skill
@@ -364,7 +371,7 @@ runs:
         GH_TOKEN: ''
         GITHUB_TOKEN: ''
       working-directory: ${{ inputs.working-directory }}
-      run: node "${{ github.action_path }}/../runner.mjs"
+      run: node "${{ github.action_path }}/../runner.mjs" --review
 
     - name: Mint App write token
       id: app-token
@@ -388,6 +395,7 @@ runs:
         GH_TOKEN: ${{ steps.app-token.outputs.token || inputs.github-token }}
         PI_REPO: ${{ inputs.repository }}
         PI_PR: ${{ inputs.pr-number }}
+        PI_CONTEXT_DIR: ${{ steps.gate.outputs.in }}
         PI_RESULT: ${{ steps.pi.outputs.result }}
         # Credentials the agent's process could read; a body containing one is never posted.
         PI_GUARDED_SECRETS: |

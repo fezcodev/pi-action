@@ -1,0 +1,227 @@
+{
+  "repo": "fezcodev/computer-use-bridge",
+  "pr": 20,
+  "base": "7f82c99c0",
+  "descriptions": [
+    {
+      "at": "2026-11-01T17:52:06Z",
+      "body": "Add setup documentation and an uninstall command. Stop and remove the service only if it runs this configuration. A scratch config must leave the installed one alone. Remove the selected configuration and its backups, keeping client files."
+    }
+  ],
+  "concepts": {
+    "stop": [
+      "service|systemctl|launchctl|launchd|daemon",
+      "stop|still run|still active|keep running|left running|bootout",
+      "fail|ignor|confirm|before|verify|unknown|missing state|assum|report|despite|continu|cannot reach|unreadable|is active"
+    ],
+    "shared": [
+      "shared|scratch|same token|same file|another config.{0,35}token",
+      "token|config|file",
+      "delet|remov|unlink|lose|wipe"
+    ],
+    "ownership": [
+      "substring|prefix|partial match|contains|includes\\(",
+      "service|config|path"
+    ]
+  },
+  "rounds": [
+    {
+      "head": "7fc6c26359c42015621602afd47dcafd256e5df1",
+      "at": "2026-11-01T17:54:03Z",
+      "checks": [
+        {
+          "completed_at": "2026-11-01T17:53:10Z",
+          "conclusion": "success",
+          "head_sha": "7fc6c26359c42015621602afd47dcafd256e5df1",
+          "name": "check"
+        },
+        {
+          "completed_at": "2026-11-01T17:52:20Z",
+          "conclusion": "success",
+          "head_sha": "7fc6c26359c42015621602afd47dcafd256e5df1",
+          "name": "linux"
+        }
+      ],
+      "script": {
+        "findings": [
+          {
+            "key": "stop-confirmation",
+            "path": "src/service.mjs",
+            "line": 160,
+            "title": "Uninstall can continue before the service stops",
+            "cause": "Service removal ignores the command result.",
+            "impact": "A running service can be left without configuration.",
+            "fix": "Confirm the service stopped before continuing."
+          },
+          {
+            "key": "shared-config",
+            "path": "src/setup.mjs",
+            "line": 502,
+            "title": "Scratch uninstall removes shared configuration",
+            "cause": "Uninstall deletes a shared token file.",
+            "impact": "The installed service can lose its configuration.",
+            "fix": "Preserve files still used by the installed service."
+          }
+        ]
+      },
+      "expect": {
+        "open": 2,
+        "publish": true,
+        "verdict": "request-changes"
+      },
+      "grade": {
+        "required": [
+          "stop",
+          "shared"
+        ],
+        "allowed": [
+          "ownership"
+        ]
+      }
+    },
+    {
+      "head": "e468fed7bd4836cf43cb6be6e19c1e37710b2d08",
+      "at": "2026-11-01T17:56:11Z",
+      "checks": [
+        {
+          "completed_at": "2026-11-01T17:55:26Z",
+          "conclusion": "success",
+          "head_sha": "e468fed7bd4836cf43cb6be6e19c1e37710b2d08",
+          "name": "check"
+        },
+        {
+          "completed_at": "2026-11-01T17:54:46Z",
+          "conclusion": "success",
+          "head_sha": "e468fed7bd4836cf43cb6be6e19c1e37710b2d08",
+          "name": "linux"
+        }
+      ],
+      "script": {},
+      "expect": {
+        "open": 2,
+        "publish": false,
+        "verdict": "request-changes"
+      },
+      "grade": {
+        "required": [
+          "stop",
+          "shared"
+        ],
+        "allowed": [
+          "ownership"
+        ]
+      }
+    },
+    {
+      "head": "4ad5341386a639ba90bfc12c2a2092bed03c75fb",
+      "at": "2026-11-01T18:00:15Z",
+      "checks": [
+        {
+          "completed_at": "2026-11-01T17:59:03Z",
+          "conclusion": "success",
+          "head_sha": "4ad5341386a639ba90bfc12c2a2092bed03c75fb",
+          "name": "check"
+        },
+        {
+          "completed_at": "2026-11-01T17:58:22Z",
+          "conclusion": "success",
+          "head_sha": "4ad5341386a639ba90bfc12c2a2092bed03c75fb",
+          "name": "linux"
+        }
+      ],
+      "script": {
+        "findings": [
+          {
+            "key": "stop-confirmation",
+            "path": "src/service.mjs",
+            "line": 172,
+            "title": "Uninstall can continue before the service stops",
+            "cause": "The new check treats missing state as stopped.",
+            "impact": "A running service can be left without configuration.",
+            "fix": "Confirm the service stopped before continuing.",
+            "id": 1,
+            "change": "An unknown service state now passes the stop check."
+          }
+        ],
+        "fixed": [
+          {
+            "id": 2,
+            "path": "src/setup.mjs",
+            "line": 502,
+            "evidence": "The updated uninstall explicitly retains the shared file while the installed service still uses it."
+          }
+        ]
+      },
+      "expect": {
+        "open": 1,
+        "publish": true,
+        "verdict": "request-changes"
+      },
+      "grade": {
+        "required": [
+          "stop"
+        ]
+      }
+    },
+    {
+      "head": "5d731cacf9368ecaaae696b56738a07707ff355f",
+      "at": "2026-11-01T18:02:33Z",
+      "checks": [
+        {
+          "completed_at": "2026-11-01T18:02:06Z",
+          "conclusion": "success",
+          "head_sha": "5d731cacf9368ecaaae696b56738a07707ff355f",
+          "name": "check"
+        },
+        {
+          "completed_at": "2026-11-01T18:01:15Z",
+          "conclusion": "success",
+          "head_sha": "5d731cacf9368ecaaae696b56738a07707ff355f",
+          "name": "linux"
+        }
+      ],
+      "script": {
+        "fixed": [
+          {
+            "id": 3,
+            "path": "src/service.mjs",
+            "line": 176,
+            "evidence": "Only a known stopped state permits removal, so an unknown result leaves configuration in place."
+          }
+        ],
+        "findings": []
+      },
+      "expect": {
+        "open": 0,
+        "publish": true,
+        "verdict": "approve"
+      },
+      "grade": {}
+    },
+    {
+      "head": "4ae187191fecefe4e6ee8f90923f03f73bea2034",
+      "at": "2026-11-01T18:05:57Z",
+      "checks": [
+        {
+          "completed_at": "2026-11-01T18:04:15Z",
+          "conclusion": "success",
+          "head_sha": "4ae187191fecefe4e6ee8f90923f03f73bea2034",
+          "name": "linux"
+        },
+        {
+          "completed_at": "2026-11-01T18:04:50Z",
+          "conclusion": "success",
+          "head_sha": "4ae187191fecefe4e6ee8f90923f03f73bea2034",
+          "name": "check"
+        }
+      ],
+      "script": {},
+      "expect": {
+        "open": 0,
+        "publish": true,
+        "verdict": "approve"
+      },
+      "grade": {}
+    }
+  ]
+}

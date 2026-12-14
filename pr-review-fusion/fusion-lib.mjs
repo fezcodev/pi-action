@@ -5,6 +5,14 @@
 
 const PROVIDER_NAME = "cpa";
 
+// An omitted fusion cap is 40. Explicitly blank inputs historically used runner.mjs defaults.
+export function reviewerLimits(maxTurns = "40", timeout = "20") {
+  return {
+    turns: Number.parseInt(maxTurns.trim() || "25", 10),
+    minutes: Number.parseFloat(timeout.trim() || "20"),
+  };
+}
+
 /** Normalize one gateway model id (mirroring runner.mjs). */
 export function normalizeGatewayModel(raw, inputName = "models") {
   let value = String(raw ?? "").trim();
@@ -164,13 +172,13 @@ export function formatModelLabel(reviewerModels, judgeModel = "") {
  *
  * Each run has:
  *   { slot, requestedModel, status: "ok" | "rate-limited" | "failed",
- *     modelUsed, result, verdict, report, error }
- *
- * Past the review round cap approvals carry no notes, so unanimous approvals short-circuit
- * even with notes and a lone surviving approval passes through as the bare verdict.
+ *     modelUsed, result, verdict, error }
  */
-export function decideFusionOutcome(runs, { pastCap = false } = {}) {
+export function decideFusionOutcome(runs) {
   const list = Array.isArray(runs) ? runs : [];
+  // A malformed change request must not silently turn into another slot's approval.
+  const invalid = list.find(run => run?.invalid);
+  if (invalid) return { action: "fail", reason: invalid.error };
   const ok = list.filter((run) => run?.status === "ok");
   if (ok.length === 0) {
     const allRateLimited = list.length > 0 && list.every((run) => run?.status === "rate-limited");
@@ -180,14 +188,8 @@ export function decideFusionOutcome(runs, { pastCap = false } = {}) {
       .map((run) => `${run.requestedModel}: ${run.error || "failed"}`);
     return { action: "fail", reason: errors.join("; ") || "no reviewer produced a result" };
   }
-  if (ok.length === 1) {
-    if (pastCap && ok[0].verdict === "approve") return { action: "short-circuit-approve", runs: ok };
-    return { action: "passthrough", run: ok[0] };
-  }
-  const allCleanApprovals = ok.every(
-    (run) => run.verdict === "approve" && (pastCap || !String(run.report ?? "").trim()),
-  );
-  if (allCleanApprovals) {
+  if (ok.length === 1) return { action: "passthrough", run: ok[0] };
+  if (ok.every(run => run.verdict === "approve")) {
     return { action: "short-circuit-approve", runs: ok };
   }
   return { action: "synthesize", runs: ok };

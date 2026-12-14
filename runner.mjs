@@ -349,6 +349,9 @@ const baseArgs = [
   extensionEntry,
 ];
 
+const reviewFormat = process.argv[2] === "--review" ? await import("./pr-review/format.mjs") : null;
+if (reviewFormat) prompt = reviewFormat.reviewPrompt(prompt);
+const formatArgs = [...baseArgs, "--no-tools", "--thinking", "low"];
 const thinking = input("PI_ACTION_THINKING");
 if (thinking) baseArgs.push("--thinking", thinking);
 
@@ -430,10 +433,10 @@ function extractText(message) {
   return "";
 }
 
-function runAttempt(model, attempt) {
+function runAttempt(model, attempt, repair = "") {
   return new Promise((resolve) => {
     transcript.write(`${JSON.stringify({ type: "pi_action_attempt", attempt, model })}\n`);
-    const child = spawn("pi", [...baseArgs, "--model", model, prompt], {
+    const child = spawn("pi", [...(repair ? formatArgs : baseArgs), "--model", model, repair || prompt], {
       // PI_MODEL_ID lets a skill sign its output with the model actually
       // answering, including after a fallback (e.g. "Automated review by Pi - <id>").
       env: { ...childEnv, PI_MODEL_ID: modelIdOf(model) },
@@ -464,7 +467,7 @@ function runAttempt(model, attempt) {
         timedOut = true;
         child.kill("SIGKILL");
       },
-      Math.max(deadline - Date.now(), 0),
+      Math.max(0, Math.min(deadline - Date.now(), repair ? 60000 : Infinity)),
     );
 
     function handleEvent(event) {
@@ -479,7 +482,7 @@ function runAttempt(model, attempt) {
             break;
           }
           turnsStarted += 1;
-          if (turnsStarted > maxTurns) {
+          if (turnsStarted > (repair ? 1 : maxTurns)) {
             capExceeded = true;
             child.kill("SIGKILL");
           }
@@ -580,9 +583,20 @@ for (const [index, model] of modelChain.entries()) {
   }
   break;
 }
-await new Promise((resolve) => transcript.end(resolve));
-
 const final = attempts[attempts.length - 1];
+if (reviewFormat && final.code === 0 && !final.finalError && !final.timedOut && !final.capExceeded &&
+    final.providerFailure === undefined && final.turns < maxTurns && Date.now() < deadline) {
+  final.finalText = await reviewFormat.repairFormat(final.finalText, async (instruction) => {
+    setOutput("format-repair", "true");
+    summary("Attempting one tool-free review formatting turn.");
+    preflightProvider();
+    const repair = await runAttempt(final.model, "format", instruction);
+    final.turns += Math.min(1, repair.turns);
+    return repair.code === 0 && !repair.finalError && !repair.capExceeded && !repair.timedOut &&
+      repair.providerFailure === undefined && !repair.toolCalls.length ? repair.finalText : "";
+  });
+}
+await new Promise((resolve) => transcript.end(resolve));
 setOutput("turns", String(final.turns));
 setOutput("result", final.finalText);
 setOutput("model-used", final.model);

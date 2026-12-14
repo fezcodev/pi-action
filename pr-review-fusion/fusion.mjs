@@ -17,7 +17,9 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { env, fail, setOutput, summary, warn } from "../lib/common.mjs";
-import { HISTORY_FILE, approvalNotes, buildBody, parseResult, planReview } from "../pr-review/review.mjs";
+import { decodeReport } from "../pr-review/format.mjs";
+import { HISTORY_FILE, parseResult } from '../pr-review/review.mjs';
+import { assess } from '../pr-review/lifecycle.mjs';
 import {
   decideFusionOutcome,
   formatModelLabel,
@@ -26,6 +28,7 @@ import {
   parseModels,
   parseModelSlots,
   reorderDiffFiles,
+  reviewerLimits,
   slotLabel,
   stripProviderPrefix,
 } from "./fusion-lib.mjs";
@@ -60,7 +63,7 @@ const reviewerSkill = env("PI_ACTION_SKILL");
 const judgeSkill = env("PI_FUSION_JUDGE_SKILL");
 const reviewerThinking = env("PI_ACTION_THINKING", "medium");
 const judgeThinking = env("PI_FUSION_JUDGE_THINKING", "medium");
-const reviewerMaxTurns = env("PI_ACTION_MAX_TURNS", "40");
+const limits = reviewerLimits(process.env.PI_ACTION_MAX_TURNS, process.env.PI_ACTION_TIMEOUT_MINUTES);
 const judgeMaxTurns = env("PI_FUSION_JUDGE_MAX_TURNS", "25");
 const onRateLimit = env("PI_ACTION_ON_RATE_LIMIT", "skip").toLowerCase();
 
@@ -75,6 +78,11 @@ rmSync(transcriptsDir, { recursive: true, force: true });
 mkdirSync(transcriptsDir, { recursive: true, mode: 0o700 });
 setOutput("transcripts-dir", transcriptsDir);
 
+const history = JSON.parse(readFileSync(path.join(contextDir, HISTORY_FILE), 'utf8'));
+const files = JSON.parse(readFileSync(path.join(contextDir, 'files.json'), 'utf8'));
+const patch = history.since_last_review || 'diff.patch';
+let formatRepairs = 0;
+let reviewerRetries = 0;
 const pendingTranscripts = [];
 let transcriptsFlushed = false;
 function flushTranscripts() {
@@ -89,17 +97,17 @@ process.on("exit", flushTranscripts);
 /** Build a per-slot context copy with reordered diff.patch when seed > 0. */
 function prepareSlotContext(slotDir, seed) {
   if (seed <= 0) return contextDir;
-  const diffPath = path.join(contextDir, "diff.patch");
+  const diffPath = path.join(contextDir, patch);
   const diffText = existsSync(diffPath) ? readFileSync(diffPath, "utf8") : "";
   const reordered = reorderDiffFiles(diffText, seed);
   if (reordered === diffText) return contextDir;
   const slotIn = path.join(slotDir, "in");
   mkdirSync(slotIn, { recursive: true, mode: 0o700 });
   for (const name of readdirSync(contextDir)) {
-    if (name === "diff.patch") continue;
+    if (name === patch) continue;
     copyFileSync(path.join(contextDir, name), path.join(slotIn, name));
   }
-  writeFileSync(path.join(slotIn, "diff.patch"), reordered, "utf8");
+  writeFileSync(path.join(slotIn, patch), reordered, "utf8");
   return slotIn;
 }
 
@@ -128,7 +136,7 @@ function runSlot({ name, transcriptName, envOverrides }) {
   };
 
   return new Promise((resolve) => {
-    const child = spawn(process.execPath, [RUNNER_PATH], {
+    const child = spawn(process.execPath, [RUNNER_PATH, "--review"], {
       env: childEnv,
       stdio: ["ignore", "pipe", "pipe"],
     });
@@ -142,6 +150,10 @@ function runSlot({ name, transcriptName, envOverrides }) {
     });
     child.on("close", (code) => {
       const outputs = existsSync(outputFile) ? parseGithubOutput(readFileSync(outputFile, "utf8")) : {};
+      if (outputs["format-repair"] === "true") {
+        setOutput("format-repairs", String(++formatRepairs));
+        summary(`Formatting recovery attempted for ${name}.`);
+      }
       if (outputs.transcript && existsSync(outputs.transcript)) {
         pendingTranscripts.push({ src: outputs.transcript, destName: transcriptName });
       }
@@ -170,92 +182,105 @@ function extractFailureDetail(runResult) {
 // Phase 1: Parallel independent reviews
 // ---------------------------------------------------------------------------
 
+// Retry only a malformed decision, never an execution failure or quota skip.
+async function runDecision(name, transcriptName, envOverrides) {
+  const judge = name === "judge";
+  const deadline = Date.now() + limits.minutes * 60000;
+  const budget = judge ? Number.parseInt(judgeMaxTurns || "25", 10) : limits.turns;
+  let turns = 0;
+  let canRetryApproval = false;
+  const run = { requestedModel: envOverrides.PI_ACTION_MODEL, status: "failed", result: "", verdict: "", error: "" };
+  for (let attempt = 0; attempt <= 1; attempt++) {
+    const remaining = budget - turns;
+    const minutes = (deadline - Date.now()) / 60000;
+    if (attempt) {
+      if (!(remaining > 0 && minutes > 0)) break;
+      if (judge) setOutput("judge-retries", "1");
+      else setOutput("reviewer-retries", String(++reviewerRetries));
+      summary(name + ": retrying an invalid response once within the remaining budget.");
+    }
+    const suffix = attempt ? "-retry" : "";
+    const res = await runSlot({
+      name: name + suffix,
+      transcriptName: transcriptName + suffix,
+      envOverrides: {
+        ...envOverrides,
+        PI_ACTION_PROMPT_FILE: "",
+        PI_ACTION_MAX_TURNS: String(remaining),
+        ...(attempt ? {
+          PI_ACTION_TIMEOUT_MINUTES: String(minutes),
+          PI_ACTION_PROMPT: envOverrides.PI_ACTION_PROMPT + "\nThe previous response failed validation. Check JSON escaping, field lengths, prior IDs and resolution evidence before returning.",
+        } : {}),
+      },
+    });
+    turns += Number(res.outputs.turns || 0);
+    run.turns = String(turns);
+    run.modelUsed = res.outputs["model-used"] || run.requestedModel;
+    const limited = res.outputs["rate-limited"] === "true";
+    if (limited || res.code !== 0) {
+      if (attempt) return { ...run, error: "invalid decision followed by an unsuccessful retry" };
+      return limited ? { ...run, status: "rate-limited", error: "quota exhausted" } : { ...run, error: extractFailureDetail(res) };
+    }
+    const result = res.outputs.result;
+    try {
+      const { verdict } = assess(result, history, files);
+      if (attempt && verdict === "approve" && !canRetryApproval) {
+        return { ...run, error: "retry cannot replace an invalid or blocking verdict with approval" };
+      }
+      return { ...run, status: "ok", invalid: false, result, verdict, error: "" };
+    } catch (error) {
+      run.invalid = true;
+      run.error = "unusable verdict: " + error.message;
+      if (!attempt) {
+        try {
+          const { verdict, report } = parseResult(result);
+          const findings = decodeReport(report).findings;
+          canRetryApproval = verdict === "approve" && Array.isArray(findings) && !findings.length;
+        } catch { /* never infer approval from an unreadable answer */ }
+      }
+    }
+  }
+  return run;
+}
+
 const slotDesc = modelSlots.map((slot) =>
   slot.fallbacks.length ? `${slot.model} (fallback: ${slot.fallbacks.join(", ")})` : slot.model,
 );
-process.stdout.write(`pi-pr-review-fusion: starting ${modelSlots.length} parallel reviewer(s): ${slotDesc.join("; ")}\n`);
-
+const archive = path.join(workDir, "reviewers.json");
+const replay = process.argv[2] === "--from-candidates";
+const saved = replay ? JSON.parse(readFileSync(archive, "utf8")) : null;
+if (replay) rmSync(archive);
+if (replay && (!Array.isArray(saved) || saved.length !== modelSlots.length)) fail(TITLE, "Candidate count mismatch");
+process.stdout.write(replay ? "Replaying saved reviewers.\n" : "Starting parallel reviewers: " + slotDesc.join("; ") + "\n");
 const reviewerPromises = modelSlots.map(async ({ model, fallbacks }, index) => {
   const label = slotLabel(index);
+  if (replay) {
+    const { modelUsed, status, result } = saved[index];
+    if (!["ok", "failed", "rate-limited"].includes(status)) throw Error("Invalid candidate status");
+    const verdict = status === "ok" ? assess(result, history, files).verdict : "";
+    return { slot: label, requestedModel:model, status, modelUsed, result, verdict, turns:"0", error:"" };
+  }
   const slug = `reviewer-${label.toLowerCase()}`;
   const slotDir = path.join(workDir, "runs", slug);
   mkdirSync(slotDir, { recursive: true, mode: 0o700 });
   const slotContextDir = prepareSlotContext(slotDir, index);
+  const focus = index % 2 === 0
+    ? "Trace changed behavior through callers. Compare the original and new outcomes on ordinary inputs, failures and interruptions."
+    : "Trace state transitions across callers. For shared or deferred work, enumerate who can set, consume or clear it. Check what happens when unrelated operations interleave, including across awaits.";
   const prompt =
-    `Review pull request #${prNumber} in ${repo} following the pr-review skill, and end with your ` +
-    `verdict message. The prefetched context directory is ${slotContextDir}. Review mode: ${mode}.`;
-
-  const res = await runSlot({
-    name: slug,
-    transcriptName: `${slug}-${stripProviderPrefix(model).replace(/[^a-zA-Z0-9._-]/g, "_")}`,
-    envOverrides: {
-      PI_ACTION_PROMPT: prompt,
-      PI_ACTION_PROMPT_FILE: "",
-      PI_ACTION_SKILL: reviewerSkill,
-      PI_ACTION_MODEL: model,
-      PI_ACTION_FALLBACK_MODELS: fallbacks.join("\n"),
-      PI_ACTION_THINKING: reviewerThinking,
-      PI_ACTION_MAX_TURNS: reviewerMaxTurns,
-    },
+    `Review pull request #${prNumber} in ${repo} following the pr-review skill in ${history.scope} scope, and end with your ` +
+    `verdict message. The prefetched context directory is ${slotContextDir}. Review mode: ${mode}.\n` +
+    `Discovery pass: ${focus} Look for a concrete counterexample before concluding the change is safe. ` +
+    "Do not discard a demonstrated regression merely because it needs an uncommon but supported sequence. Apply the publication threshold after tracing it.";
+  const transcript = `${slug}-${stripProviderPrefix(model).replace(/[^a-zA-Z0-9._-]/g, "_")}`;
+  const run = await runDecision(slug, transcript, {
+    PI_ACTION_PROMPT: prompt,
+    PI_ACTION_SKILL: reviewerSkill,
+    PI_ACTION_MODEL: model,
+    PI_ACTION_FALLBACK_MODELS: fallbacks.join("\n"),
+    PI_ACTION_THINKING: reviewerThinking,
   });
-
-  if (res.outputs["rate-limited"] === "true") {
-    return {
-      slot: label,
-      requestedModel: model,
-      status: "rate-limited",
-      modelUsed: res.outputs["model-used"] || model,
-      turns: res.outputs.turns || "0",
-      result: "",
-      verdict: "",
-      report: "",
-      error: "quota exhausted",
-    };
-  }
-  if (res.code !== 0) {
-    return {
-      slot: label,
-      requestedModel: model,
-      status: "failed",
-      modelUsed: res.outputs["model-used"] || model,
-      turns: res.outputs.turns || "0",
-      result: "",
-      verdict: "",
-      report: "",
-      error: extractFailureDetail(res),
-    };
-  }
-
-  try {
-    const parsed = parseResult(res.outputs.result);
-    const plan = planReview(parsed, mode);
-    // Validate that request-changes actually carries a non-empty body.
-    buildBody({ verdict: plan.verdict, report: parsed.report, model: res.outputs["model-used"] || model });
-    return {
-      slot: label,
-      requestedModel: model,
-      status: "ok",
-      modelUsed: res.outputs["model-used"] || model,
-      turns: res.outputs.turns || "0",
-      result: res.outputs.result,
-      verdict: parsed.verdict,
-      // An approval's only postable content is its Notes list; padding alone is a clean approval.
-      report: plan.verdict === "approve" ? approvalNotes(parsed.report) : parsed.report,
-      error: "",
-    };
-  } catch (error) {
-    return {
-      slot: label,
-      requestedModel: model,
-      status: "failed",
-      modelUsed: res.outputs["model-used"] || model,
-      turns: res.outputs.turns || "0",
-      result: "",
-      verdict: "",
-      report: "",
-      error: `unusable verdict: ${error instanceof Error ? error.message : String(error)}`,
-    };
-  }
+  return { ...run, slot: label };
 });
 
 const reviewerRuns = await Promise.all(reviewerPromises);
@@ -266,26 +291,19 @@ for (const run of reviewerRuns) {
   } else if (run.status === "failed") {
     warn(TITLE, `Reviewer ${run.slot} (${run.requestedModel}) failed: ${run.error}`);
   } else {
-    const noteFlag = run.verdict === "approve" && run.report ? " (with notes)" : "";
     process.stdout.write(
-      `pi-pr-review-fusion: Reviewer ${run.slot} (${run.modelUsed}) -> ${run.verdict}${noteFlag} in ${run.turns} turn(s).\n`,
+      `pi-pr-review-fusion: Reviewer ${run.slot} (${run.modelUsed}) -> ${run.verdict} in ${run.turns} turn(s).\n`,
     );
   }
 }
 
-function readPastCap() {
-  const historyPath = path.join(contextDir, HISTORY_FILE);
-  if (!existsSync(historyPath)) return false;
-  try {
-    return JSON.parse(readFileSync(historyPath, "utf8")).past_cap === true;
-  } catch (error) {
-    warn(TITLE, `Ignoring unreadable ${HISTORY_FILE}: ${error instanceof Error ? error.message : String(error)}`);
-    return false;
-  }
+setOutput("reviewer-verdicts", reviewerRuns.map(r => r.verdict || r.status).join(","));
+const decision = decideFusionOutcome(reviewerRuns);
+if (process.argv[2] === "--save-candidates" && !["fail", "rate-limited"].includes(decision.action)) {
+  const inputs = reviewerRuns.map(({ status, modelUsed, result }) => ({ status, modelUsed, result }));
+  // Do not leave model identities next to the anonymized candidates during synthesis.
+  process.on("exit", () => writeFileSync(archive, JSON.stringify(inputs), { mode: 0o600, flag: "wx" }));
 }
-
-const pastCap = readPastCap();
-const decision = decideFusionOutcome(reviewerRuns, { pastCap });
 
 function writeFusionSummary(judgeInfo) {
   summary("### Pi fusion review\n");
@@ -294,9 +312,7 @@ function writeFusionSummary(judgeInfo) {
   for (const run of reviewerRuns) {
     const outcome =
       run.status === "ok"
-        ? run.verdict === "approve" && run.report
-          ? "approve (with notes)"
-          : run.verdict
+        ? run.verdict
         : `${run.status}${run.error ? ` (${run.error.slice(0, 120)})` : ""}`;
     summary(`| Reviewer ${run.slot} | \`${stripProviderPrefix(run.modelUsed)}\` | ${outcome} | ${run.turns} |`);
   }
@@ -325,7 +341,7 @@ if (decision.action === "rate-limited") {
 if (decision.action === "fail") {
   writeFusionSummary(null);
   setOutput("rate-limited", "false");
-  fail(TITLE, `All reviewers failed: ${decision.reason}`);
+  fail(TITLE, `Review failed: ${decision.reason}`);
 }
 
 if (decision.action === "passthrough") {
@@ -342,10 +358,10 @@ if (decision.action === "short-circuit-approve") {
   const label = formatModelLabel(decision.runs.map((r) => r.modelUsed));
   writeFusionSummary({
     model: "skipped",
-    outcome: pastCap ? "approval past the round cap (notes dropped)" : "unanimous clean approval",
+    outcome: "unanimous clean approval",
     turns: "0",
   });
-  setOutput("result", "VERDICT: approve");
+  setOutput("result", decision.runs[0].result);
   setOutput("model-used", label);
   setOutput("models-used", decision.runs.map((r) => stripProviderPrefix(r.modelUsed)).join(","));
   setOutput("rate-limited", "false");
@@ -369,81 +385,45 @@ for (const run of surviving) {
 
 const judgePrompt =
   `Synthesize and verify the independent pull request reviews for #${prNumber} in ${repo} following the ` +
-  `pr-review-fusion skill, and end with your final verdict message. The prefetched PR context directory ` +
+  `pr-review-fusion skill in ${history.scope} scope, and end with your final verdict message. The prefetched PR context directory ` +
   `is ${contextDir}. The anonymized candidate reviews directory is ${candidatesDir} ` +
-  `(${candidateFiles.join(", ")}). Review mode: ${mode}.`;
+  `(${candidateFiles.join(", ")}). Review mode: ${mode}. ` +
+  "Evaluate each distinct claim on its evidence, not the vote count. Another reviewer reporting no findings is not a rebuttal. " +
+  "Check newly introduced behavior against the PR’s stated requirements as well as the base. A feature absent on base can still be broken by this change.";
 
 process.stdout.write(`pi-pr-review-fusion: running skeptical verifier (${judgeModel}) across ${surviving.length} candidate review(s)...\n`);
 
-const judgeRes = await runSlot({
-  name: "judge",
-  transcriptName: "judge",
-  envOverrides: {
-    PI_ACTION_PROMPT: judgePrompt,
-    PI_ACTION_PROMPT_FILE: "",
-    PI_ACTION_SKILL: judgeSkill,
-    PI_ACTION_MODEL: judgeModel,
-    PI_ACTION_FALLBACK_MODELS: judgeFallbacks.join("\n"),
-    PI_ACTION_THINKING: judgeThinking,
-    PI_ACTION_MAX_TURNS: judgeMaxTurns,
-  },
+const judgeRes = await runDecision("judge", "judge", {
+  PI_ACTION_PROMPT: judgePrompt,
+  PI_ACTION_SKILL: judgeSkill,
+  PI_ACTION_MODEL: judgeModel,
+  PI_ACTION_FALLBACK_MODELS: judgeFallbacks.join("\n"),
+  PI_ACTION_THINKING: judgeThinking,
 });
 
-if (judgeRes.outputs["rate-limited"] === "true") {
-  // Never silently drop a blocking review if the judge is rate-limited.
-  const fallbackRun = surviving.find((r) => r.verdict === "request-changes") ?? surviving[0];
-  warn(
-    TITLE,
-    `Synthesizer (${judgeModel}) hit gateway quota cooldown; falling back to Reviewer ${fallbackRun.slot} (${fallbackRun.modelUsed}).`,
-  );
-  writeFusionSummary({
-    model: judgeRes.outputs["model-used"] || judgeModel,
-    outcome: `rate-limited (fell back to Reviewer ${fallbackRun.slot})`,
-    turns: judgeRes.outputs.turns || "0",
-  });
-  setOutput("result", fallbackRun.result);
-  setOutput("model-used", stripProviderPrefix(fallbackRun.modelUsed));
-  setOutput("models-used", stripProviderPrefix(fallbackRun.modelUsed));
-  setOutput("rate-limited", "false");
-  process.exit(0);
+if (judgeRes.status !== "ok") {
+  writeFusionSummary({ model: judgeRes.modelUsed, outcome: judgeRes.status, turns: judgeRes.turns });
+  if (judgeRes.status === "rate-limited") {
+    setOutput("rate-limited", "true");
+    if (onRateLimit !== "skip") fail(TITLE, "Verifier quota exhausted.");
+    warn(TITLE, "Verifier quota exhausted; preserving previous review rather than dropping findings.");
+    process.exit(0);
+  }
+  fail(TITLE, "Synthesizer failed: " + judgeRes.error);
 }
 
-if (judgeRes.code !== 0) {
-  const detail = extractFailureDetail(judgeRes);
-  writeFusionSummary({
-    model: judgeRes.outputs["model-used"] || judgeModel,
-    outcome: `failed (${detail.slice(0, 120)})`,
-    turns: judgeRes.outputs.turns || "0",
-  });
-  fail(TITLE, `Synthesizer failed: ${detail}`);
-}
-
-let judgeParsed;
-try {
-  judgeParsed = parseResult(judgeRes.outputs.result);
-  const judgePlan = planReview(judgeParsed, mode);
-  buildBody({ verdict: judgePlan.verdict, report: judgeParsed.report, model: judgeRes.outputs["model-used"] || judgeModel });
-} catch (error) {
-  writeFusionSummary({
-    model: judgeRes.outputs["model-used"] || judgeModel,
-    outcome: `unusable verdict`,
-    turns: judgeRes.outputs.turns || "0",
-  });
-  fail(TITLE, `Synthesizer did not produce a usable verdict: ${error instanceof Error ? error.message : String(error)}`);
-}
-
-const actualJudgeModel = judgeRes.outputs["model-used"] || judgeModel;
+const actualJudgeModel = judgeRes.modelUsed;
+setOutput("judge-model-used", actualJudgeModel);
 const modelLabel = formatModelLabel(
   surviving.map((r) => r.modelUsed),
   actualJudgeModel,
 );
 writeFusionSummary({
   model: actualJudgeModel,
-  outcome:
-    judgeParsed.verdict === "approve" && approvalNotes(judgeParsed.report) ? "approve (with notes)" : judgeParsed.verdict,
-  turns: judgeRes.outputs.turns || "0",
+  outcome: judgeRes.verdict,
+  turns: judgeRes.turns,
 });
-setOutput("result", judgeRes.outputs.result);
+setOutput("result", judgeRes.result);
 setOutput("model-used", modelLabel);
 setOutput("models-used", surviving.map((r) => stripProviderPrefix(r.modelUsed)).join(","));
 setOutput("rate-limited", "false");

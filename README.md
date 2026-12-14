@@ -57,9 +57,8 @@ in a reusable workflow in a repository of your own and keep your defaults there.
   unavailable model, with `thinking: medium`. Out of quota on both posts nothing and exits 0.
 - **The agent never writes to GitHub, or to disk.** The action prefetches the PR's metadata, diff,
   earlier reviews and conversation comments into files; the agent reads those and the checkout with
-  read-only tools (`read,grep,find,ls`) and answers with a verdict (an approval, optionally with
-  brief non-blocking notes, or "request changes" with findings). A deterministic step posts
-  exactly one review, pinned to the reviewed commit. With no `write` or `bash`, prompt-injected PR
+  read-only tools (`read,grep,find,ls`) and returns a verdict with structured findings. A deterministic
+  step renders at most one new review, pinned to the reviewed commit. With no `write` or `bash`, prompt-injected PR
   text cannot alter that step or reach the gateway key.
 - **Reviews the commit on disk.** When the PR's head has moved past the checked-out `head-sha` (a
   push mid-run, or re-running an old workflow), the run skips and the newer push's run reviews it.
@@ -75,22 +74,70 @@ in a reusable workflow in a repository of your own and keep your defaults there.
   can re-encode a value it has seen. Under `pull_request` that adds no exposure: fork PRs get no
   secrets, and a same-repo author can already read them by editing a workflow.
 - **`mode: comment`** posts the same review as a plain comment that never approves or blocks.
-- **Severity:** only findings this PR introduces block. Approvals may carry up to three notes
-  tagged `Nit` or `Pre-existing` (a problem the base branch already has), and the posted review
-  labels them optional so an agent author does not push another round for them. An approval posts
-  only its `**Notes**` list: any other text after the verdict, such as a summary of what was
-  checked, is dropped.
-- **Review rounds converge:** a round is one distinct commit reviewed. Later rounds check earlier
-  findings and review the diff since the last reviewed commit, without digging for new edge cases
-  in code already reviewed. Past `round-cap` (default `3`) approvals carry no notes, and a PR that
-  still has blocking issues gets a **Step back** section asking the author to rethink the approach
-  instead of another list of point fixes.
+- **One current review.** Clean approvals say “✅ No blocking issues.” Only concrete failures
+  introduced or worsened by this PR belong in a change request. Findings have stable numbers,
+  links to code and a proposed fix. No optional tasks or review history in the conversation.
+  Unchanged blockers keep the existing review. Pi refreshes its code links, model label, run
+  link and hidden checkpoint in place. If GitHub still denies formal approval for the same
+  head, Pi reuses its fallback comment. The `event` output is empty on reuse. Changed
+  findings and approvals on new commits get fresh reviews. Superseded reviews by the same bot
+  are minimized as outdated on a best-effort basis, not deleted. Partial reviews cannot approve,
+  hide prior findings or establish coverage. Comment mode leaves active formal blocks alone.
+- **Scope.** Both actions use [the same review contract](pr-review/contract.md). After a full pass,
+  read the delta and check each outstanding finding. After `round-cap` (default 3), focus on
+  verification and suggest a different approach once for persistent blockers. Fall back to a full
+  pass on retargets, changed base SHA, missing comparison, or legacy reviews without checkpoints.
+  A same-head rerun does not advance the round. An unaccounted-for open finding invalidates
+  that model's result. Resolutions need a file, line and evidence addressing the original failure.
+  Line shifts retain IDs. A reported material trigger change gets a fresh number, so dismissing
+  an older number cannot hide the new failure. A distinct cause requires a new key as well.
+  Exact dismissed keys are rejected; identifying a paraphrase or judging
+  causality still requires the reviewer.
+- **CI evidence:** give the workflow `checks: read` to include completed check names, conclusions
+  and timestamps for this exact head. Pi gets no job logs. Checks still running at snapshot time
+  are absent; missing permission is nonfatal. In the same repository this uses the workflow
+  token in prefetch, independently of the App used for posting. Cross-repository reviews use
+  the supplied token. For cross-repository App reviews, checks are off by default. Set
+  `app-checks-read: true` only if the installation already has Checks read access; otherwise
+  token creation will fail. This adds checks to the read token (also used by optional Bash),
+  not the posting token. CI is evidence for covered behavior, not an automatic approval.
+- **Output format:** every reviewer and verifier receives the contract inline. For malformed
+  JSON with an explicit verdict, the runner can make one tool-free formatting attempt (same
+  model, at most 60 seconds within the remaining turn and timeout budget). It cannot change
+  the verdict. Invalid decisions still stop publication.
 - **Repo guidance:** pass inline `instructions` directly in the workflow, point `instructions-file`
   at a markdown file on the base branch (fails if explicitly set and missing), or leave
   `instructions-file` unset to auto-load `.github/pi/review.md` when present on the base branch.
   When both a file and inline `instructions` are present, inline `instructions` are appended after
   the file. The skill reads this alongside `AGENTS.md`/`CLAUDE.md`. `dry-run: true` writes the
   planned review to the step summary instead.
+
+### Dismissing a finding
+
+Fix and push, or leave a **new top-level PR comment**, for example:
+
+```text
+@pi dismiss 2 This behavior predates the PR and is tracked in #42.
+```
+
+Use `1, 3` or `all` in place of `2` to dismiss multiple current findings. Include a reason on
+that line. Numbers do not get reassigned when an issue is fixed. Only unedited comments after
+that review by a GitHub User with verified repository write, maintain or admin permission count.
+Checks use the account GitHub reports; a personal token acts as its owner. Unverifiable commands
+are ignored. Check the Actions summary for rejected commands, including edits, invalid numbers
+and commands after incomplete reviews. Correct a typo by posting a new comment. The original
+comment holds the reason; the checkpoint records who and which comment.
+Dismissing the entire review through GitHub settles the findings in that review. Neither path
+waives other checks, authorizes merging or counts as human approval.
+
+By default commands take effect **on the next review**. For immediate re-review on dismissal or
+`@pi review`, also install [pi-review-commands.yml](examples/workflows/pi-review-commands.yml)
+on the default branch. Match your primary action, mode, concurrency group, bot and guidance.
+The example checks write access and same-repository origin, then pins GitHub’s test merge after
+checking both parent SHAs. Review links and verdicts still target the PR head. If the merge is
+missing or stale, retry after GitHub updates it or conflicts are resolved. The workflow runs
+only the read-only review, never project scripts. Keep both workflows on the same
+version. Use one review workflow per identity and PR; switching bots starts new history.
 
 ## PR review fusion
 
@@ -113,18 +160,24 @@ synthesizes their findings into a single review. Copy
 
 - **Independent parallel passes:** each reviewer runs with its own `HOME` and temp directory to
   prevent cache and output collisions (same runner/OS user, not a filesystem sandbox); reviewers
-  after the first receive a deterministically reordered `diff.patch` so they do not fixate on the
-  same first file.
+  after the first receive a deterministically reordered active patch so they do not fixate on the
+  same first file. Reviewers alternate between tracing caller behavior and state transitions.
 - **Short-circuit fast path:** unanimous clean approvals skip synthesis completely (zero judge
-  calls). If one model hits gateway quota cooldown or fails, the surviving reviewer posts cleanly.
-- **Skeptical verifier synthesis:** when 2+ reviewers survive and at least one raises a finding or
-  note, `judge-model` (default `cpa/claude-opus-5-5`, falling back to `cpa/gpt-6.2-sol`) reads
-  anonymized reports (`Reviewer A`, `Reviewer B`, ...) using
-  [`pr-review-fusion/skill/SKILL.md`](pr-review-fusion/skill/SKILL.md), verifies claims directly
-  against the checkout, drops false positives, downgrades minor caveats to non-blocking `**Notes**`,
-  applies the same severity and round rules, and posts one review via the same deterministic
-  `pr-review/apply.mjs` step. Past `round-cap`, unanimous approvals skip synthesis and post
-  without notes.
+  calls). A surviving reviewer can post if another slot fails to run or exhausts quota. Malformed
+  reviewer answers get one independent retry of that slot within its remaining turns and time.
+  This is separate from tool-free JSON formatting. An invalid answer followed by a failed retry,
+  or an attempted approval replacing an invalid change request, stops publication. A malformed
+  verifier answer gets the same bounded retry on the same candidates without re-running reviewers.
+- **Skeptical verifier synthesis:** when 2+ reviewers survive and at least one raises a
+  blocker, `judge-model` (default `cpa/claude-opus-5-5`, falling back to `cpa/gpt-6.2-sol`)
+  verifies the anonymized reports against the checkout using the same evidence threshold for
+  single-reviewer and consensus findings. If the judge exhausts quota, respect
+  `on-rate-limit` rather than publishing one incomplete candidate.
+
+### Replay historical changes
+
+See [backtesting](backtest/README.md) for offline SHA previews, scripted lifecycle tests and
+explicit opt-in model runs on historical snapshots. The CLI never invokes the GitHub publisher.
 
 ## Issue triage and draft fixes
 

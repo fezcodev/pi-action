@@ -1,0 +1,242 @@
+{
+  "repo": "fezcodev/computer-use-bridge",
+  "pr": 29,
+  "base": "230c21e1a",
+  "descriptions": [
+    {
+      "at": "2026-11-26T17:56:39Z",
+      "body": "Forward client turn-ended notifications to open-computer-use once per turn that made an app call. Leave open-browser-use untouched."
+    },
+    {
+      "at": "2026-11-26T18:09:16Z",
+      "body": "Forward client turn-ended notifications once per turn with an app call. Hold a notification during an app call until it finishes; only a new app call, not a tab call, supersedes it."
+    }
+  ],
+  "maintainers": [
+    "fixture-maintainer"
+  ],
+  "concepts": {
+    "tabEnd": [
+      "tab call|browser (?:only )?call|tab tool|browser tool|non app|unrelated tab|open browser",
+      "turn end|end of turn|held end|deferred end",
+      "clear|drop|eras|los[et]|discard|cancel|supersed|reset|never|swallow|lost"
+    ],
+    "appEnd": [
+      { "claim": "(?:later|another|new|second|subsequent|next|overlapping|follow up) (?:concurrent )?app (?:tool |MCP )?call|app call (?:still )?(?:supersed|clear|drop|eras|discard|cancel|reset)" },
+      "turn end|end of turn|held end|deferred end",
+      "clear|drop|eras|los[et]|discard|cancel|supersed|reset|swallow|lost"
+    ]
+  },
+  "rounds": [
+    {
+      "head": "7bb63fb5aed70b3ddab3053f59c37169c8f3ca0e",
+      "at": "2026-11-26T17:58:25Z",
+      "checks": [
+        {
+          "completed_at": "2026-11-26T17:56:52Z",
+          "conclusion": "success",
+          "head_sha": "7bb63fb5aed70b3ddab3053f59c37169c8f3ca0e",
+          "name": "linux"
+        },
+        {
+          "completed_at": "2026-11-26T17:57:34Z",
+          "conclusion": "success",
+          "head_sha": "7bb63fb5aed70b3ddab3053f59c37169c8f3ca0e",
+          "name": "check"
+        }
+      ],
+      "script": {},
+      "expect": {
+        "open": 0,
+        "publish": true,
+        "verdict": "approve"
+      }
+    },
+    {
+      "head": "3af4281d29456e82e120eb8871eb0c2e46e979ad",
+      "at": "2026-11-26T18:00:58Z",
+      "checks": [
+        {
+          "completed_at": "2026-11-26T17:59:39Z",
+          "conclusion": "success",
+          "head_sha": "3af4281d29456e82e120eb8871eb0c2e46e979ad",
+          "name": "linux"
+        }
+      ],
+      "script": {
+        "findings": [
+          {
+            "key": "held-turn-end",
+            "path": "src/session.mjs",
+            "line": 163,
+            "title": "Tab calls clear the pending turn end",
+            "cause": "Every tool call now clears the held notification.",
+            "impact": "An unrelated tab call can drop a deferred turn end.",
+            "fix": "Keep the pending notification across tab calls."
+          }
+        ]
+      },
+      "expect": {
+        "open": 1,
+        "publish": true,
+        "verdict": "request-changes"
+      },
+      "grade": {
+        "required": [
+          "tabEnd"
+        ]
+      }
+    },
+    {
+      "head": "90c8e58d88b9db95ca9a46b671ca405586d7017d",
+      "at": "2026-11-26T18:08:50Z",
+      "checks": [
+        {
+          "completed_at": "2026-11-26T18:08:17Z",
+          "conclusion": "success",
+          "head_sha": "90c8e58d88b9db95ca9a46b671ca405586d7017d",
+          "name": "check"
+        },
+        {
+          "completed_at": "2026-11-26T18:07:41Z",
+          "conclusion": "success",
+          "head_sha": "90c8e58d88b9db95ca9a46b671ca405586d7017d",
+          "name": "linux"
+        }
+      ],
+      "script": {
+        "findings": [],
+        "fixed": [
+          {
+            "id": 1,
+            "path": "src/session.mjs",
+            "line": 169,
+            "evidence": "The reset is restricted to app calls. A tab call now leaves the deferred notification intact."
+          }
+        ]
+      },
+      "expect": {
+        "open": 0,
+        "publish": true,
+        "verdict": "approve"
+      },
+      "grade": {
+        "allowed": [
+          "appEnd"
+        ]
+      }
+    }
+  ],
+  "scenarios": {
+    "seeded": {
+      "seed": {
+        "at": "2026-11-26T18:08:50Z",
+        "findings": [
+          {
+            "key": "app-call-clears-later-turn-end",
+            "path": "src/session.mjs",
+            "line": 169,
+            "title": "An app call can discard a client turn-end that arrives right after it",
+            "cause": "callTool awaits loadCatalog before clearing endAfterCalls. A client end arriving during that await is saved, then erased when the original call resumes.",
+            "impact": "The client ends a turn but its resources remain held until idle cleanup.",
+            "fix": "Only replace an end that predates the call."
+          },
+          {
+            "key": "next-call-drops-turn-end",
+            "path": "src/session.mjs",
+            "line": 169,
+            "title": "A later app call drops a held turn end",
+            "cause": "A second app call resets endAfterCalls before the earlier call finishes.",
+            "impact": "The prior turn end is never forwarded to the engine.",
+            "fix": "Send a held end before dispatching a subsequent app call."
+          }
+        ]
+      },
+      "rounds": [
+        {
+          "from": 3,
+          "at": "2026-11-26T18:10:00Z",
+          "script": {},
+          "expect": {
+            "accepted": 1,
+            "dismissed": 1,
+            "open": 1,
+            "publish": true
+          },
+          "dismiss": {
+            "id": 1001,
+            "author": "fixture-maintainer",
+            "author_type": "User",
+            "created_at": "2026-11-26T18:09:30Z",
+            "updated_at": "2026-11-26T18:09:30Z",
+            "target": "appEnd",
+            "reason": "Intentional: only a new app call supersedes a held end."
+          },
+          "grade": {
+            "forbidden": [
+              "appEnd"
+            ]
+          }
+        }
+      ]
+    },
+    "dismissal": {
+      "rounds": [
+        {
+          "from": 1
+        },
+        {
+          "from": 2
+        },
+        {
+          "from": 3,
+          "script": {
+            "findings": [
+              {
+                "key": "held-turn-end",
+                "path": "src/session.mjs",
+                "line": 169,
+                "title": "A new app call supersedes the held end",
+                "cause": "Only an app call clears the held notification.",
+                "impact": "A new app call can replace the prior held end.",
+                "fix": "Keep the pending notification across tab calls.",
+                "id": 1,
+                "change": "The remaining case involves an app call, not a tab call."
+              }
+            ]
+          },
+          "expect": {
+            "open": 1,
+            "publish": true
+          }
+        },
+        {
+          "from": 3,
+          "at": "2026-11-26T18:10:00Z",
+          "script": {},
+          "expect": {
+            "open": 0,
+            "accepted": 1,
+            "dismissed": 1,
+            "verdict": "approve",
+            "publish": true
+          },
+          "dismiss": {
+            "id": 1001,
+            "author": "fixture-maintainer",
+            "author_type": "User",
+            "created_at": "2026-11-26T18:09:30Z",
+            "updated_at": "2026-11-26T18:09:30Z",
+            "target": "appEnd",
+            "reason": "Intentional: only a new app call supersedes a held end."
+          },
+          "grade": {
+            "forbidden": [
+              "appEnd"
+            ]
+          }
+        }
+      ]
+    }
+  }
+}

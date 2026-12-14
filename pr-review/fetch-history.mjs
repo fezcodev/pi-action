@@ -9,10 +9,12 @@
  */
 
 import { spawnSync } from "node:child_process";
-import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
-import { env, fail, warn } from "../lib/common.mjs";
+import { checkpoint, partialMarker, prepareHistory, priorFindings, scope } from "./lifecycle.mjs";
+import { completedChecks } from "./evidence.mjs";
+import { api, env, fail, summary, warn } from "../lib/common.mjs";
 import { HISTORY_FILE, SINCE_LAST_REVIEW_FILE, parseRoundCap, reviewHistory } from "./review.mjs";
 
 const TITLE = "pi-pr-review";
@@ -35,11 +37,69 @@ if (!repo || !contextDir) {
 }
 
 const readJson = (name) => JSON.parse(readFileSync(path.join(contextDir, name), "utf8"));
-const headSha = String(readJson("pr.json").head_sha ?? "");
-const history = reviewHistory(readJson("reviews.json"), headSha, roundCap);
+const pr = readJson("pr.json");
+const headSha = String(pr.head_sha ?? "");
+let bot = env("PI_REVIEW_BOT");
+if (bot === "resolve-viewer") {
+  const viewer = ghApi("graphql", ["-f", "query=query { viewer { login } }", "--jq", ".data.viewer.login"]);
+  bot = viewer.stdout?.trim();
+  if (viewer.status !== 0 || !bot || bot === "null") fail(TITLE, "Cannot identify the supplied github-token's review author.");
+}
+const reviews = readJson("reviews.json");
+if (process.env.PI_FETCH_CHECKS === "true") {
+  const res = ghApi(
+    "repos/" + repo + "/commits/" + headSha + "/check-runs?per_page=100",
+    ["--paginate", "--jq", ".check_runs[] | {name,head_sha,conclusion,completed_at} | tojson"],
+    process.env.PI_CHECKS_TOKEN
+  );
+  try {
+    if (res.status !== 0) throw Error("Incomplete check metadata");
+    const checks = res.stdout.split("\n").filter(Boolean).map((row) => JSON.parse(row));
+    pr.checks = completedChecks(checks, headSha, new Date().toISOString());
+  } catch {
+    pr.checks = [];
+    warn(TITLE, "Check metadata unavailable; continuing without it (checks: read).");
+  }
+  writeFileSync(path.join(contextDir, "pr.json"), JSON.stringify(pr));
+}
+const ours = reviews.filter((r) => !r.body?.includes(partialMarker));
+const history = reviewHistory(ours, headSha, roundCap, bot);
+const previous = checkpoint(reviews, bot);
+const comments = existsSync(path.join(contextDir, "issue-comments.json")) ? readJson("issue-comments.json") : [];
+const permissions = new Map();
+function canDismiss(login) {
+  if (!permissions.has(login)) {
+    const response = api(
+      "GET",
+      "repos/" + repo + "/collaborators/" + encodeURIComponent(login) + "/permission",
+      undefined,
+      { allowFailure: true }
+    );
+    permissions.set(login, ["admin", "maintain", "write"].includes(response?.permission));
+  }
+  return permissions.get(login);
+}
+const ignored = new Map();
+const findings = priorFindings(previous, comments, canDismiss, (reason) => {
+  ignored.set(reason, (ignored.get(reason) ?? 0) + 1);
+});
+for (const [reason, count] of ignored) summary(`- Ignored Pi dismissal (×${count}): ${reason}`);
+prepareHistory(history, pr, previous, findings, bot);
+if (bot) {
+  const save = (name, data) => writeFileSync(path.join(contextDir, name), JSON.stringify(data));
+  save(
+    "issue-comments.json",
+    comments.filter((c) => !/^\s*@pi\b/i.test(c.body))
+  );
+  save(
+    "reviews.json",
+    reviews.filter((r) => !r.body?.includes("<!-- pi-review-v1:"))
+  );
+}
 
-function ghApi(route, extraArgs = []) {
+function ghApi(route, extraArgs = [], token) {
   return spawnSync("gh", ["api", route, ...extraArgs], {
+    env: token ? { ...process.env, GH_TOKEN: token } : process.env,
     encoding: "utf8",
     stdio: ["pipe", "pipe", "pipe"],
     maxBuffer: 64 * 1024 * 1024,
@@ -73,8 +133,10 @@ if (history.last_reviewed_sha && headSha) {
   }
 }
 
+history.scope = scope(history);
+copyFileSync(new URL("./contract.md", import.meta.url), path.join(contextDir, "contract.md"));
 writeFileSync(path.join(contextDir, HISTORY_FILE), `${JSON.stringify(history, null, 2)}\n`, "utf8");
 process.stdout.write(
   `pi-pr-review: review round ${history.round} of cap ${history.round_cap}` +
-    `${history.since_last_review ? `, diff since ${history.last_reviewed_sha.slice(0, 7)} attached` : ""}.\n`,
+    `${history.since_last_review ? `, diff since ${history.last_reviewed_sha.slice(0, 7)} attached` : ""}.\n`
 );
