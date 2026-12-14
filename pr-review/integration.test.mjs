@@ -206,9 +206,15 @@ test("offline replay uses git objects, not uncommitted changes, and reports expe
       "if (readFileSync('x.js','utf8') !== String(h.round)) process.exit(1);",
       "if (!process.env.PI_ACTION_PROMPT.includes(h.scope + ' scope')) process.exit(1);",
       "const slot = process.env.HOME.split('/').at(-2);",
+      "if (slot === 'judge' && process.env.PI_ACTION_MODEL === 'cpa/alternate') { setOutput('result','VERDICT: approve');process.exit(0); }",
       "if (slot === 'judge' && (process.env.PI_ACTION_MODEL !== 'cpa/test-judge' || process.env.PI_ACTION_FALLBACK_MODELS)) process.exit(1);",
       "const scenario = existsSync(import.meta.dirname+'/failure') ? readFileSync(import.meta.dirname+'/failure','utf8') : '';",
       "setOutput('turns', '2');",
+      "if (slot === 'judge' && scenario.startsWith('judge')) { setOutput('result','VERDICT: request-changes\\n{');process.exit(0); }",
+      "if (slot === 'judge-retry') {",
+      "  if (process.env.PI_ACTION_MAX_TURNS !== '23' || !(Number(process.env.PI_ACTION_TIMEOUT_MINUTES) <= 20)) process.exit(1);",
+      "  if (scenario === 'judge-flip') {setOutput('result','VERDICT: approve');process.exit(0);}",
+      "}",
       "if (h.round === 1 && slot === 'reviewer-a') {",
       "  if (scenario === 'budget') setOutput('turns', '40');",
       "  setOutput('result', 'VERDICT: request-changes\\n{'); process.exit(0);",
@@ -226,7 +232,7 @@ test("offline replay uses git objects, not uncommitted changes, and reports expe
         ");",
     ].join("\n")
   );
-  const invoke = (flag, name = "live.json") =>
+  const invoke = (flag, name = "live.json", extra = [], model = "test-judge") =>
     JSON.parse(
       execFileSync(
         process.execPath,
@@ -239,7 +245,8 @@ test("offline replay uses git objects, not uncommitted changes, and reports expe
           last,
           "--replay",
           "--judge-model",
-          "test-judge",
+          model,
+          ...extra,
           flag,
           path.join(cwd, name),
         ],
@@ -268,7 +275,10 @@ test("offline replay uses git objects, not uncommitted changes, and reports expe
     live.rows.map((r) => r.retries),
     [1, 0]
   );
-  assert.deepEqual(live.rows.map((r) => r.judgeUsed), ["cpa/test-judge", null]);
+  assert.deepEqual(
+    live.rows.map((r) => r.judgeUsed),
+    ["cpa/test-judge", null]
+  );
   assert.deepEqual(live.rows[0].reviewerVerdicts, ["request-changes", "request-changes"]);
 
   assert.deepEqual(
@@ -277,6 +287,50 @@ test("offline replay uses git objects, not uncommitted changes, and reports expe
       [1, 0, 6],
       [0, 1, 4],
     ]
+  );
+  const trace = path.join(root, "trace");
+  const failure = path.join(root, "failure");
+  const capture = ["--save-candidates", "pairs"];
+  const replayPair = ["--from-candidates", "pairs"];
+  writeFileSync(failure, "judge-flip");
+  writeFileSync(trace, "");
+  assert.throws(
+    () => invoke("--checkpoint", "pair.json", capture),
+    (e) => /judge-retry/.test(e.stderr)
+  );
+  assert.equal(readFileSync(trace, "utf8"), "11111"); // three reviewer attempts and two judge attempts
+  writeFileSync(failure, "judge-recover");
+  writeFileSync(trace, "");
+  const primary = invoke("--resume", "pair.json", capture);
+  assert.equal(primary.rows[0].judgeRetries, 1);
+  assert.equal(primary.rows[0].reviewerTurns, 0);
+  assert.equal(readFileSync(trace, "utf8"), "1122");
+  writeFileSync(trace, "");
+  const paired = invoke("--checkpoint", "other.json", replayPair, "alternate");
+  assert.equal(readFileSync(trace, "utf8"), "1"); // judge only; round two is a unanimous approval
+  assert.deepEqual(
+    paired.rows.map((r) => r.candidateDigest),
+    primary.rows.map((r) => r.candidateDigest)
+  );
+  assert.deepEqual(
+    paired.rows.map((r) => [r.open, r.fixed, r.reviewerTurns]),
+    [
+      [0, 0, 0],
+      [0, 1, 0],
+    ]
+  );
+  assert.equal(paired.frozenHistory, true);
+  assert.throws(
+    () => invoke("--checkpoint", "bad.json", [...replayPair, "--cap", "7"]),
+    (e) => /does not match/.test(e.stderr)
+  );
+  const saved = path.join(cwd, "pairs/1.json");
+  const snapshot = JSON.parse(readFileSync(saved, "utf8"));
+  snapshot.data.slots[0].result = "VERDICT: approve";
+  writeFileSync(saved, JSON.stringify(snapshot));
+  assert.throws(
+    () => invoke("--checkpoint", "tamper.json", replayPair),
+    (e) => /Mismatched candidate/.test(e.stderr)
   );
   for (const reason of ["quota", "flip", "schema", "budget"]) {
     writeFileSync(path.join(root, "failure"), reason);

@@ -182,13 +182,84 @@ function extractFailureDetail(runResult) {
 // Phase 1: Parallel independent reviews
 // ---------------------------------------------------------------------------
 
+// Retry only a malformed decision, never an execution failure or quota skip.
+async function runDecision(name, transcriptName, envOverrides) {
+  const judge = name === "judge";
+  const deadline = Date.now() + limits.minutes * 60000;
+  const budget = judge ? Number.parseInt(judgeMaxTurns || "25", 10) : limits.turns;
+  let turns = 0;
+  let canRetryApproval = false;
+  const run = { requestedModel: envOverrides.PI_ACTION_MODEL, status: "failed", result: "", verdict: "", error: "" };
+  for (let attempt = 0; attempt <= 1; attempt++) {
+    const remaining = budget - turns;
+    const minutes = (deadline - Date.now()) / 60000;
+    if (attempt) {
+      if (!(remaining > 0 && minutes > 0)) break;
+      if (judge) setOutput("judge-retries", "1");
+      else setOutput("reviewer-retries", String(++reviewerRetries));
+      summary(name + ": retrying an invalid response once within the remaining budget.");
+    }
+    const suffix = attempt ? "-retry" : "";
+    const res = await runSlot({
+      name: name + suffix,
+      transcriptName: transcriptName + suffix,
+      envOverrides: {
+        ...envOverrides,
+        PI_ACTION_PROMPT_FILE: "",
+        PI_ACTION_MAX_TURNS: String(remaining),
+        ...(attempt ? {
+          PI_ACTION_TIMEOUT_MINUTES: String(minutes),
+          PI_ACTION_PROMPT: envOverrides.PI_ACTION_PROMPT + "\nThe previous response failed validation. Check JSON escaping, field lengths, prior IDs and resolution evidence before returning.",
+        } : {}),
+      },
+    });
+    turns += Number(res.outputs.turns || 0);
+    run.turns = String(turns);
+    run.modelUsed = res.outputs["model-used"] || run.requestedModel;
+    const limited = res.outputs["rate-limited"] === "true";
+    if (limited || res.code !== 0) {
+      if (attempt) return { ...run, error: "invalid decision followed by an unsuccessful retry" };
+      return limited ? { ...run, status: "rate-limited", error: "quota exhausted" } : { ...run, error: extractFailureDetail(res) };
+    }
+    const result = res.outputs.result;
+    try {
+      const { verdict } = assess(result, history, files);
+      if (attempt && verdict === "approve" && !canRetryApproval) {
+        return { ...run, error: "retry cannot replace an invalid or blocking verdict with approval" };
+      }
+      return { ...run, status: "ok", invalid: false, result, verdict, error: "" };
+    } catch (error) {
+      run.invalid = true;
+      run.error = "unusable verdict: " + error.message;
+      if (!attempt) {
+        try {
+          const { verdict, report } = parseResult(result);
+          const findings = decodeReport(report).findings;
+          canRetryApproval = verdict === "approve" && Array.isArray(findings) && !findings.length;
+        } catch { /* never infer approval from an unreadable answer */ }
+      }
+    }
+  }
+  return run;
+}
+
 const slotDesc = modelSlots.map((slot) =>
   slot.fallbacks.length ? `${slot.model} (fallback: ${slot.fallbacks.join(", ")})` : slot.model,
 );
-process.stdout.write(`pi-pr-review-fusion: starting ${modelSlots.length} parallel reviewer(s): ${slotDesc.join("; ")}\n`);
-
+const archive = path.join(workDir, "reviewers.json");
+const replay = process.argv[2] === "--from-candidates";
+const saved = replay ? JSON.parse(readFileSync(archive, "utf8")) : null;
+if (replay) rmSync(archive);
+if (replay && (!Array.isArray(saved) || saved.length !== modelSlots.length)) fail(TITLE, "Candidate count mismatch");
+process.stdout.write(replay ? "Replaying saved reviewers.\n" : "Starting parallel reviewers: " + slotDesc.join("; ") + "\n");
 const reviewerPromises = modelSlots.map(async ({ model, fallbacks }, index) => {
   const label = slotLabel(index);
+  if (replay) {
+    const { modelUsed, status, result } = saved[index];
+    if (!["ok", "failed", "rate-limited"].includes(status)) throw Error("Invalid candidate status");
+    const verdict = status === "ok" ? assess(result, history, files).verdict : "";
+    return { slot: label, requestedModel:model, status, modelUsed, result, verdict, turns:"0", error:"" };
+  }
   const slug = `reviewer-${label.toLowerCase()}`;
   const slotDir = path.join(workDir, "runs", slug);
   mkdirSync(slotDir, { recursive: true, mode: 0o700 });
@@ -201,63 +272,15 @@ const reviewerPromises = modelSlots.map(async ({ model, fallbacks }, index) => {
     `verdict message. The prefetched context directory is ${slotContextDir}. Review mode: ${mode}.\n` +
     `Discovery pass: ${focus} Look for a concrete counterexample before concluding the change is safe. ` +
     "Do not discard a demonstrated regression merely because it needs an uncommon but supported sequence. Apply the publication threshold after tracing it.";
-  const deadline = Date.now() + limits.minutes * 60000;
   const transcript = `${slug}-${stripProviderPrefix(model).replace(/[^a-zA-Z0-9._-]/g, "_")}`;
-  let turns = 0;
-  let canRetryApproval = false;
-  const run = { slot: label, requestedModel: model, status: "failed", result: "", verdict: "", error: "" };
-  for (let attempt = 0; attempt <= 1; attempt++) {
-    const remaining = limits.turns - turns;
-    const minutes = (deadline - Date.now()) / 60000;
-    if (attempt) {
-      if (!(remaining > 0 && minutes > 0)) break;
-      setOutput("reviewer-retries", String(++reviewerRetries));
-      summary(`Reviewer ${label}: retrying an invalid response once within the remaining budget.`);
-    }
-    const suffix = attempt ? "-retry" : "";
-    const res = await runSlot({
-      name: slug + suffix,
-      transcriptName: transcript + suffix,
-      envOverrides: {
-        PI_ACTION_PROMPT: attempt ? prompt + "\nThe previous response failed validation. Review independently; check JSON escaping, field lengths, prior IDs and resolution evidence before returning." : prompt,
-        PI_ACTION_PROMPT_FILE: "",
-        PI_ACTION_SKILL: reviewerSkill,
-        PI_ACTION_MODEL: model,
-        PI_ACTION_FALLBACK_MODELS: fallbacks.join("\n"),
-        PI_ACTION_THINKING: reviewerThinking,
-        PI_ACTION_MAX_TURNS: String(remaining),
-        ...(attempt ? { PI_ACTION_TIMEOUT_MINUTES: String(minutes) } : {}),
-      },
-    });
-    turns += Number(res.outputs.turns || 0);
-    run.turns = String(turns);
-    run.modelUsed = res.outputs["model-used"] || model;
-    const limited = res.outputs["rate-limited"] === "true";
-    if (limited || res.code !== 0) {
-      // Never let a failed retry turn an invalid decision into a skippable slot.
-      if (attempt) return { ...run, error: "invalid review followed by an unsuccessful retry" };
-      return limited ? { ...run, status: "rate-limited", error: "quota exhausted" } : { ...run, error: extractFailureDetail(res) };
-    }
-    const result = res.outputs.result;
-    try {
-      const { verdict } = assess(result, history, files);
-      if (attempt && verdict === "approve" && !canRetryApproval) {
-        return { ...run, error: "retry cannot replace an invalid or blocking verdict with approval" };
-      }
-      return { ...run, status: "ok", invalid: false, result, verdict, error: "" };
-    } catch (error) {
-      run.invalid = true;
-      run.error = `unusable verdict: ${error.message}`;
-      if (!attempt) {
-        try {
-          const { verdict, report } = parseResult(result);
-          const findings = decodeReport(report).findings;
-          canRetryApproval = verdict === "approve" && Array.isArray(findings) && !findings.length;
-        } catch { /* never infer approval from an unreadable answer */ }
-      }
-    }
-  }
-  return run;
+  const run = await runDecision(slug, transcript, {
+    PI_ACTION_PROMPT: prompt,
+    PI_ACTION_SKILL: reviewerSkill,
+    PI_ACTION_MODEL: model,
+    PI_ACTION_FALLBACK_MODELS: fallbacks.join("\n"),
+    PI_ACTION_THINKING: reviewerThinking,
+  });
+  return { ...run, slot: label };
 });
 
 const reviewerRuns = await Promise.all(reviewerPromises);
@@ -276,6 +299,11 @@ for (const run of reviewerRuns) {
 
 setOutput("reviewer-verdicts", reviewerRuns.map(r => r.verdict || r.status).join(","));
 const decision = decideFusionOutcome(reviewerRuns);
+if (process.argv[2] === "--save-candidates" && !["fail", "rate-limited"].includes(decision.action)) {
+  const inputs = reviewerRuns.map(({ status, modelUsed, result }) => ({ status, modelUsed, result }));
+  // Do not leave model identities next to the anonymized candidates during synthesis.
+  process.on("exit", () => writeFileSync(archive, JSON.stringify(inputs), { mode: 0o600, flag: "wx" }));
+}
 
 function writeFusionSummary(judgeInfo) {
   summary("### Pi fusion review\n");
@@ -365,51 +393,26 @@ const judgePrompt =
 
 process.stdout.write(`pi-pr-review-fusion: running skeptical verifier (${judgeModel}) across ${surviving.length} candidate review(s)...\n`);
 
-const judgeRes = await runSlot({
-  name: "judge",
-  transcriptName: "judge",
-  envOverrides: {
-    PI_ACTION_PROMPT: judgePrompt,
-    PI_ACTION_PROMPT_FILE: "",
-    PI_ACTION_SKILL: judgeSkill,
-    PI_ACTION_MODEL: judgeModel,
-    PI_ACTION_FALLBACK_MODELS: judgeFallbacks.join("\n"),
-    PI_ACTION_THINKING: judgeThinking,
-    PI_ACTION_MAX_TURNS: judgeMaxTurns,
-  },
+const judgeRes = await runDecision("judge", "judge", {
+  PI_ACTION_PROMPT: judgePrompt,
+  PI_ACTION_SKILL: judgeSkill,
+  PI_ACTION_MODEL: judgeModel,
+  PI_ACTION_FALLBACK_MODELS: judgeFallbacks.join("\n"),
+  PI_ACTION_THINKING: judgeThinking,
 });
 
-if (judgeRes.outputs["rate-limited"] === "true") {
-  writeFusionSummary({ model: judgeModel, outcome: 'rate-limited', turns: judgeRes.outputs.turns || '0' });
-  setOutput('rate-limited', 'true');
-  if (onRateLimit !== 'skip') fail(TITLE, 'Verifier quota exhausted.');
-  warn(TITLE, 'Verifier quota exhausted; preserving previous review rather than dropping findings.');
-  process.exit(0);
+if (judgeRes.status !== "ok") {
+  writeFusionSummary({ model: judgeRes.modelUsed, outcome: judgeRes.status, turns: judgeRes.turns });
+  if (judgeRes.status === "rate-limited") {
+    setOutput("rate-limited", "true");
+    if (onRateLimit !== "skip") fail(TITLE, "Verifier quota exhausted.");
+    warn(TITLE, "Verifier quota exhausted; preserving previous review rather than dropping findings.");
+    process.exit(0);
+  }
+  fail(TITLE, "Synthesizer failed: " + judgeRes.error);
 }
 
-if (judgeRes.code !== 0) {
-  const detail = extractFailureDetail(judgeRes);
-  writeFusionSummary({
-    model: judgeRes.outputs["model-used"] || judgeModel,
-    outcome: `failed (${detail.slice(0, 120)})`,
-    turns: judgeRes.outputs.turns || "0",
-  });
-  fail(TITLE, `Synthesizer failed: ${detail}`);
-}
-
-let judgeParsed;
-try {
-  judgeParsed = assess(judgeRes.outputs.result, history, files);
-} catch (error) {
-  writeFusionSummary({
-    model: judgeRes.outputs["model-used"] || judgeModel,
-    outcome: `unusable verdict`,
-    turns: judgeRes.outputs.turns || "0",
-  });
-  fail(TITLE, `Synthesizer did not produce a usable verdict: ${error instanceof Error ? error.message : String(error)}`);
-}
-
-const actualJudgeModel = judgeRes.outputs["model-used"] || judgeModel;
+const actualJudgeModel = judgeRes.modelUsed;
 setOutput("judge-model-used", actualJudgeModel);
 const modelLabel = formatModelLabel(
   surviving.map((r) => r.modelUsed),
@@ -417,10 +420,10 @@ const modelLabel = formatModelLabel(
 );
 writeFusionSummary({
   model: actualJudgeModel,
-  outcome: judgeParsed.verdict,
-  turns: judgeRes.outputs.turns || "0",
+  outcome: judgeRes.verdict,
+  turns: judgeRes.turns,
 });
-setOutput("result", judgeRes.outputs.result);
+setOutput("result", judgeRes.result);
 setOutput("model-used", modelLabel);
 setOutput("models-used", surviving.map((r) => stripProviderPrefix(r.modelUsed)).join(","));
 setOutput("rate-limited", "false");

@@ -48,6 +48,27 @@ explicit fixture decisions, not the original bot's history. Missing contemporane
 later base advances can change the result. The CLI does not run the apply step or pass a GitHub
 token to fusion. Store reports privately; they can describe repository code.
 
+## Comparing judges on identical candidates
+
+Run the same live command twice, changing only the judge, checkpoint and archive flag:
+
+```bash
+# Use a new directory outside the checkout; these files contain review text and historical state.
+pair=$(mktemp -d)
+args=(--live --github-descriptions --fixture backtest/fixtures/20.json --checkout ../computer-use-bridge)
+node backtest/cli.mjs "${args[@]}" --judge-model claude-opus-5-5 --save-candidates "$pair/input" --checkpoint "$pair/a.json"
+node backtest/cli.mjs "${args[@]}" --judge-model gpt-6.2-sol --from-candidates "$pair/input" --checkpoint "$pair/b.json"
+```
+
+Only reuse trusted archives. Each snapshot pins reviewer outputs and **prior** review history;
+the judge sees neither the other judge's decision for this head nor future snapshots. Compare
+`candidateDigest` on each pair. The second run uses zero reviewer turns. Unanimous approvals
+and single-survivor decisions still skip synthesis. With `frozenHistory: true` the rows are
+independent alternatives on the first judge's history, not a simulated second PR conversation.
+A judge failure after capture can resume from the same archive with `--save-candidates` and
+`--resume` without buying new reviewer passes. A malformed judge answer can retry once within
+the original budget (`judgeRetries`); execution errors and exhausted quota do not trigger it.
+
 ## Resuming
 
 Live runs print a private checkpoint path on stderr. Set `--checkpoint FILE` to choose a new

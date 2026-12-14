@@ -1,15 +1,67 @@
 import { createHash, randomUUID } from "node:crypto";
-import { mkdtempSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-export function progress({ checkpoint, resume, live }, inputs) {
+const hash = (value) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
+
+// Only the current round enters fusion. The archive, future rounds and scoring remain outside its work directory.
+function candidateArchive(args, key) {
+  const source = args["from-candidates"];
+  const target = args["save-candidates"];
+  if (source === undefined && target === undefined) return null;
+  if ((source !== undefined && target !== undefined) || !(source || target))
+    throw Error("Use one candidate directory with --live");
+  const dir = path.resolve(source || target);
+  const manifest = path.join(dir, "manifest.json");
+  if (target && !args.resume) {
+    mkdirSync(dir, { mode: 0o700 });
+    writeFileSync(manifest, JSON.stringify({ key, id: randomUUID() }), { flag: "wx", mode: 0o600 });
+  }
+  const meta = JSON.parse(readFileSync(manifest, "utf8"));
+  if (!meta.id || meta.key !== key) throw Error("Candidate archive does not match replay inputs");
+  return {
+    id: meta.id,
+    frozen: Boolean(source),
+    round(index, head, reviews) {
+      const file = path.join(dir, index + 1 + ".json");
+      if (source || existsSync(file)) {
+        const { digest, data } = JSON.parse(readFileSync(file, "utf8"));
+        if (
+          digest !== hash(data) ||
+          data.archive !== meta.id ||
+          data.index !== index ||
+          data.head !== head ||
+          (!source && hash(data.reviews) !== hash(reviews))
+        )
+          throw Error("Mismatched candidate snapshot");
+        return { ...data, digest };
+      }
+      return {
+        save(slots) {
+          const data = { archive: meta.id, index, head, reviews, slots };
+          const digest = hash(data);
+          const next = file + "." + randomUUID();
+          writeFileSync(next, JSON.stringify({ digest, data }), { flag: "wx", mode: 0o600 });
+          renameSync(next, file);
+          this.digest = digest;
+        },
+      };
+    },
+  };
+}
+
+export function progress(args, inputs) {
+  const { checkpoint, resume, live } = args;
+  const { judge, ...shared } = inputs;
+  if (!live && (args["from-candidates"] !== undefined || args["save-candidates"] !== undefined))
+    throw Error("Candidates require --live");
   if (checkpoint && resume) throw Error("Use --checkpoint or --resume, not both");
   if (!live && !checkpoint && !resume) return { rows: [], reviews: [], save() {} };
   const file = path.resolve(
     resume ?? checkpoint ?? path.join(mkdtempSync(path.join(tmpdir(), "pi-backtest-")), "progress.json")
   );
-  const digest = createHash("sha256").update(JSON.stringify(inputs));
+  const digest = createHash("sha256").update(JSON.stringify(shared));
   for (const source of [
     "cli.mjs",
     "progress.mjs",
@@ -30,7 +82,9 @@ export function progress({ checkpoint, resume, live }, inputs) {
   ]) {
     digest.update(readFileSync(new URL(source, import.meta.url)));
   }
-  const key = digest.digest("hex");
+  const sourceKey = digest.digest("hex");
+  const candidates = candidateArchive(args, sourceKey);
+  const key = hash({ sourceKey, judge, archive: candidates?.id, frozen: candidates?.frozen });
   const state = resume ? JSON.parse(readFileSync(file, "utf8")) : { key, rows: [], reviews: [] };
   if (
     state.key !== key ||
@@ -43,6 +97,7 @@ export function progress({ checkpoint, resume, live }, inputs) {
   if (!resume) write(file);
   console.error("Replay checkpoint:", file);
   return {
+    candidates,
     rows: state.rows,
     reviews: state.reviews,
     save() {

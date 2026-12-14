@@ -89,7 +89,8 @@ in a reusable workflow in a repository of your own and keep your defaults there.
   pass on retargets, changed base SHA, missing comparison, or legacy reviews without checkpoints.
   A same-head rerun does not advance the round. An unaccounted-for open finding invalidates
   that model's result. Resolutions need a file, line and evidence addressing the original failure.
-  A material change to a retained failure must be distinguished from a line shift.
+  Line shifts retain IDs. A reported material trigger change gets a fresh number, so dismissing
+  an older number cannot hide the new failure. A distinct cause requires a new key as well.
   Exact dismissed keys are rejected; identifying a paraphrase or judging
   causality still requires the reviewer.
 - **CI evidence:** give the workflow `checks: read` to include completed check names, conclusions
@@ -158,8 +159,8 @@ synthesizes their findings into a single review. Copy
   calls). A surviving reviewer can post if another slot fails to run or exhausts quota. Malformed
   reviewer answers get one independent retry of that slot within its remaining turns and time.
   This is separate from tool-free JSON formatting. An invalid answer followed by a failed retry,
-  or an attempted approval replacing an invalid change request, stops publication. The verifier
-  never retries a decision.
+  or an attempted approval replacing an invalid change request, stops publication. A malformed
+  verifier answer gets the same bounded retry on the same candidates without re-running reviewers.
 - **Skeptical verifier synthesis:** when 2+ reviewers survive and at least one raises a
   blocker, `judge-model` (default `cpa/claude-opus-5-5`, falling back to `cpa/gpt-6.2-sol`)
   verifies the anonymized reports against the checkout using the same evidence threshold for

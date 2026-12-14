@@ -183,7 +183,7 @@
       "script": {
         "fixed": [
           {
-            "id": 1,
+            "id": 3,
             "path": "src/service.mjs",
             "line": 176,
             "evidence": "Only a known stopped state permits removal, so an unknown result leaves configuration in place."

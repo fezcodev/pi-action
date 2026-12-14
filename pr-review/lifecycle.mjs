@@ -142,9 +142,12 @@ export function assess(result, history, files) {
       const path = line(item.path, 500);
       if (!files.some((f) => f.filename === path) || !Number.isSafeInteger(item.line) || item.line < 1)
         throw Error("Cite a changed file and positive line");
+      const change = prior && item.change ? line(item.change, 300) : "";
+      // A dismissal of the old failure must not cover a materially different trigger.
+      const retain = prior && (!change || change === prior.change);
       return {
-        id: prior?.id ?? next++,
-        ...(prior && item.change ? { change: line(item.change, 300) } : {}),
+        id: retain ? prior.id : next++,
+        ...(change ? { change } : {}),
         key,
         path,
         line: item.line,
@@ -171,7 +174,7 @@ export function publication({ history, pr, files, result, mode, partial, repo, s
     previous.base === pr.base &&
     previous.baseSha === pr.base_sha &&
     previous.open.length === open.length &&
-    open.every((f, i) => f.id === previous.open[i].id && f.path === previous.open[i].path && !f.change);
+    open.every((f, i) => f.id === previous.open[i].id && f.path === previous.open[i].path);
   const step = (same && previous.step) || assessed.step;
   const event = partial && !open.length ? "COMMENT" : planReview({ verdict }, mode).event;
   const expected = { APPROVE: "APPROVED", REQUEST_CHANGES: "CHANGES_REQUESTED", COMMENT: "COMMENTED" }[event];

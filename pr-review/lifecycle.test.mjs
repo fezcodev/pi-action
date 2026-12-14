@@ -85,6 +85,23 @@ test("single numbered review, stable numbers after dismissal, one-line clean app
   assert.equal(plan(history(after), result([], [2])).visible, "✅ No blocking issues.");
 });
 
+test("changed triggers retire the old dismissal number, not neighboring findings", () => {
+  const changed = { ...previous.open[0], change: "Only stale entries now trigger the failure." };
+  const next = plan(history(), result([changed, previous.open[1]]));
+  assert.deepEqual(
+    next.state.open.map((f) => f.id),
+    [2, 3]
+  );
+  assert.equal(next.reuse, false);
+  const stored = checkpoint([{ ...review, body: next.body }], bot);
+  assert.deepEqual(history(stored, [comment]).accepted, []);
+  assert.deepEqual(
+    history(stored, [{ ...comment, body: "@pi dismiss 3 intentional" }]).open.map((f) => f.id),
+    [2]
+  );
+  assert.equal(plan(history(stored), result(stored.open)).reuse, true);
+});
+
 test("only unedited, later, authorized human commands against displayed IDs count", () => {
   assert.equal(parseCommand("@pi dismiss 1"), null);
   assert.equal(parseCommand("> @pi dismiss all skip"), null);

@@ -40,6 +40,8 @@ const { values: args } = parseArgs({
     resume: string,
     models: string,
     "judge-model": string,
+    "save-candidates": string,
+    "from-candidates": string,
     cap: string,
   },
 });
@@ -106,7 +108,7 @@ function snapshot(base, head) {
   return { files, patch: diff(base, head) };
 }
 
-function fusion({ pr, history, files, patch, delta, comments, grade }) {
+function fusion({ pr, history, files, patch, delta, comments, grade, bundle }) {
   const temp = mkdtempSync(path.join(tmpdir(), "pi-replay-"));
   try {
     const tree = path.join(temp, "tree");
@@ -115,11 +117,11 @@ function fusion({ pr, history, files, patch, delta, comments, grade }) {
     mkdirSync(tree);
     mkdirSync(input, { recursive: true });
     // Isolated export, no .git history, worktree changes, hooks or install scripts.
-    const archive = execFileSync("git", ["archive", "--format=tar", pr.head_sha], {
+    const treeTar = execFileSync("git", ["archive", "--format=tar", pr.head_sha], {
       cwd,
       maxBuffer: 256 * 1024 * 1024,
     });
-    execFileSync("tar", ["-xf", "-", "-C", tree], { input: archive });
+    execFileSync("tar", ["-xf", "-", "-C", tree], { input: treeTar });
     const write = (name, data) =>
       writeFileSync(path.join(input, name), typeof data === "string" ? data : JSON.stringify(data));
     write("pr.json", pr);
@@ -137,9 +139,15 @@ function fusion({ pr, history, files, patch, delta, comments, grade }) {
       write("review-guidance.md", git("show", `${pr.base_sha}:.github/pi/review.md`));
     }
     const output = path.join(temp, "outputs");
+    const command = [path.join(root, "pr-review-fusion/fusion.mjs")];
+    const archive = path.join(work, "reviewers.json");
+    if (bundle?.slots) {
+      writeFileSync(archive, JSON.stringify(bundle.slots), { mode: 0o600 });
+      command.push("--from-candidates");
+    } else if (bundle) command.push("--save-candidates");
     let log;
     try {
-      log = execFileSync(process.execPath, [path.join(root, "pr-review-fusion/fusion.mjs")], {
+      log = execFileSync(process.execPath, command, {
         cwd: tree,
         encoding: "utf8",
         stdio: ["ignore", "pipe", "pipe"],
@@ -167,7 +175,11 @@ function fusion({ pr, history, files, patch, delta, comments, grade }) {
       });
     } catch (error) {
       throw failure(work, pr.head_sha, error.status, history, files);
+    } finally {
+      // Keep good reviewers even if the judge fails. A resumed capture uses only this round's file.
+      if (bundle?.save && existsSync(archive)) bundle.save(JSON.parse(readFileSync(archive, "utf8")));
     }
+    if (bundle && !bundle.digest) throw Error("Missing candidate snapshot");
     const outputs = parseGithubOutput(readFileSync(output, "utf8"));
     // Grade only after the verifier exits. Neither it nor the reviewers see fixture labels.
     const candidates = path.join(work, "candidates");
@@ -183,6 +195,7 @@ function fusion({ pr, history, files, patch, delta, comments, grade }) {
       candidateGrades,
       reviewerVerdicts: outputs["reviewer-verdicts"]?.split(","),
       retries: Number(outputs["reviewer-retries"] ?? 0),
+      judgeRetries: Number(outputs["judge-retries"] ?? 0),
       models: outputs["model-used"],
       judgeUsed: outputs["judge-model-used"] ?? null,
       repairs: Number(outputs["format-repairs"] ?? 0),
@@ -232,7 +245,7 @@ function replay() {
   const bot = "replay[bot]";
   const heads = rounds.map((round) => resolve(round.head));
   const mode = args.live ? "live" : fixture ? "scripted" : "preview";
-  const { reviews, rows, save } = progress(args, {
+  const { reviews, rows, save, candidates } = progress(args, {
     repo,
     base,
     heads,
@@ -250,7 +263,10 @@ function replay() {
   for (const round of rounds.slice(rows.length)) {
     const head = heads[rows.length];
     const start = Date.now();
-    const previous = checkpoint(reviews, bot);
+    const bundle = candidates?.round(rows.length, head, reviews);
+    // Compare counterfactual decisions on the original baseline, not a new chain of judge outputs.
+    const baseline = bundle?.reviews ?? reviews;
+    const previous = checkpoint(baseline, bot);
     const simulation = round.dismiss && simulateDismissal(previous?.open ?? [], fixture.concepts, round.dismiss);
     const context = simulation?.comment
       ? { ...round, comments: [...(round.comments ?? []), simulation.comment] }
@@ -265,7 +281,7 @@ function replay() {
     };
     const { files, patch } = snapshot(git("merge-base", base, head).trim(), head);
     const prior = priorFindings(previous, comments, (login) => fixture?.maintainers?.includes(login));
-    const history = prepareHistory(reviewHistory(reviews, head, cap), pr, previous, prior, bot);
+    const history = prepareHistory(reviewHistory(baseline, head, cap), pr, previous, prior, bot);
     const last = history.last_reviewed_sha;
     const delta = last && git("merge-base", last, head).trim() === last ? diff(last, head) : null;
     history.since_last_review = delta === null ? null : "since-last-review.patch";
@@ -280,9 +296,17 @@ function replay() {
       patchBytes: Buffer.byteLength(delta ?? patch),
     };
     if (args.live || fixture) {
-      const { result, models, judgeUsed, reviewerTurns, repairs, retries, reviewerVerdicts, candidateGrades } = args.live
-        ? fusion({ pr, history, files, patch, delta, comments, grade: round.grade })
-        : round;
+      const {
+        result,
+        models,
+        judgeUsed,
+        reviewerTurns,
+        repairs,
+        retries,
+        judgeRetries,
+        reviewerVerdicts,
+        candidateGrades,
+      } = args.live ? fusion({ pr, history, files, patch, delta, comments, grade: round.grade, bundle }) : round;
       const answer = args.live ? result : scripted(round, history);
       const plan = publication({ history, pr, files, result: answer, mode: "verdict", repo });
       const state = plan.event === "APPROVE" ? "APPROVED" : "CHANGES_REQUESTED";
@@ -295,14 +319,19 @@ function replay() {
         id: reviews.length + 1,
         submitted_at: round.at ?? new Date(rows.length * 1000).toISOString(),
       };
-      if (plan.reuse) reviews.at(-1).body = plan.body;
-      else reviews.push(data);
+      if (!candidates?.frozen) {
+        if (plan.reuse) reviews.at(-1).body = plan.body;
+        else reviews.push(data);
+      }
       Object.assign(row, {
         models,
         judgeUsed,
         reviewerTurns,
         repairs,
         retries,
+        judgeRetries,
+        candidateDigest: bundle?.digest,
+        reusedCandidates: Boolean(bundle?.slots),
         reviewerVerdicts,
         candidateGrades,
         verdict: plan.verdict,
@@ -343,6 +372,7 @@ function replay() {
         repo,
         base,
         mode,
+        frozenHistory: Boolean(candidates?.frozen),
         scenario: args.scenario ?? null,
         descriptions: args["github-descriptions"] ? "github" : fixture?.descriptions ? "fixture" : "none",
         omitted: [
