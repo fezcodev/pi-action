@@ -69,6 +69,52 @@ A judge failure after capture can resume from the same archive with `--save-cand
 `--resume` without buying new reviewer passes. A malformed judge answer can retry once within
 the original budget (`judgeRetries`); execution errors and exhausted quota do not trigger it.
 
+## Blinded per-finding experiment
+
+Use `--verify-findings` with `--live`, an explicit `--judge-model` and `--from-candidates`.
+For example, after capturing the inputs above:
+
+```bash
+node backtest/cli.mjs "${args[@]}" --from-candidates "$pair/input" --verify-findings \
+  --judge-model claude-opus-5-5 --checkpoint "$pair/claims.json"
+```
+
+For a trusted archive captured at an earlier revision of this engine, add `--candidate-revision`
+with its full commit SHA in the local pi-action repository. The archive fingerprint is checked
+against the capture revision's source bytes and the same replay inputs. Only the current code
+runs. Use the same archive format and confirm the candidate digests and historical context match.
+
+Each claim gets a fresh verifier process with no reviewer labels, votes or other reports in the
+supplied context. Repeated keys on the same path and trigger are represented once; different keys
+can still describe the same problem. Prior open triggers are checked independently, even if all
+reviewers say they were fixed. This can use many more model calls than synthesis.
+
+`assessments` records the evidence and five checks. A claim must be introduced, reachable,
+demonstrable and actionable to qualify. Material claims block; lesser qualifying claims are
+advisories. Everything else is discarded. Only blockers count toward the fixture grade. Finding
+numbers are local to a snapshot. This experiment scores decisions on frozen history, not PR
+publication, resolution or conversation behavior. It neither runs the apply step nor changes the
+action's judge. A malformed decision can retry once within the original 25-turn, 20-minute
+per-claim budget. Unresolved failures interrupt the round rather than implying approval.
+
+### Consequence policy
+
+Add `--consequence-policy` to the blinded command with a **new checkpoint** to replace the
+model's materiality vote with a description of the direct consequence. The model gets the category
+definitions, not their severity mapping. The other four checks still apply: a claim that isn't
+introduced, reachable, demonstrable **and** actionable is discarded regardless of category.
+
+| Consequence | Decision for qualifying claims |
+| --- | --- |
+| `data-loss`, `wrong-operation`, `silent-failure`, `workflow-failure` | Block |
+| `degradation`, `recovery-guidance` | Advisory |
+| `cosmetic` | Discard |
+
+Use `none` for a claim without an established failure. An unknown category or `none` alongside
+`demonstrable: true` fails validation. Each assessment records the category, checks, evidence and
+computed disposition; compare claims and gates as well as snapshot verdicts. The verifier still
+interprets the evidence, so deterministic mapping does not guarantee identical classifications.
+
 ## Resuming
 
 Live runs print a private checkpoint path on stderr. Set `--checkpoint FILE` to choose a new

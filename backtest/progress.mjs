@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -54,6 +55,9 @@ function candidateArchive(args, key) {
 export function progress(args, inputs) {
   const { checkpoint, resume, live } = args;
   const { judge, ...shared } = inputs;
+  const revision = args["candidate-revision"];
+  if (revision !== undefined && (!args["from-candidates"] || !/^[a-f0-9]{40}$/.test(revision)))
+    throw Error("--candidate-revision requires a full capture SHA and --from-candidates");
   if (!live && (args["from-candidates"] !== undefined || args["save-candidates"] !== undefined))
     throw Error("Candidates require --live");
   if (checkpoint && resume) throw Error("Use --checkpoint or --resume, not both");
@@ -62,6 +66,7 @@ export function progress(args, inputs) {
     resume ?? checkpoint ?? path.join(mkdtempSync(path.join(tmpdir(), "pi-backtest-")), "progress.json")
   );
   const digest = createHash("sha256").update(JSON.stringify(shared));
+  const captured = revision ? digest.copy() : null;
   for (const source of [
     "cli.mjs",
     "progress.mjs",
@@ -81,10 +86,16 @@ export function progress(args, inputs) {
     "../pr-review-fusion/fusion-lib.mjs",
   ]) {
     digest.update(readFileSync(new URL(source, import.meta.url)));
+    if (captured) {
+      const file = path.posix.join("backtest", source);
+      captured.update(execFileSync("git", ["show", revision + ":" + file], { cwd: import.meta.dirname }));
+    }
   }
   const sourceKey = digest.digest("hex");
-  const candidates = candidateArchive(args, sourceKey);
-  const key = hash({ sourceKey, judge, archive: candidates?.id, frozen: candidates?.frozen });
+  const candidates = candidateArchive(args, captured?.digest("hex") ?? sourceKey);
+  const verifier = args["verify-findings"] ? hash(readFileSync(new URL("verify.mjs", import.meta.url), "utf8")) : undefined;
+  const consequences = args["consequence-policy"];
+  const key = hash({ sourceKey, judge, archive: candidates?.id, frozen: candidates?.frozen, verifier, revision, consequences });
   const state = resume ? JSON.parse(readFileSync(file, "utf8")) : { key, rows: [], reviews: [] };
   if (
     state.key !== key ||

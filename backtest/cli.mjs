@@ -18,6 +18,7 @@ import { githubDescriptions } from "./descriptions.mjs";
 import { score, simulateDismissal } from "./evaluate.mjs";
 import { failure } from "./diagnostics.mjs";
 import { progress } from "./progress.mjs";
+import { verifyFindings } from "./verify.mjs";
 import { historicalContext } from "../pr-review/evidence.mjs";
 import { parseGithubOutput } from "../pr-review-fusion/fusion-lib.mjs";
 import { assess, checkpoint, prepareHistory, priorFindings, publication, scope } from "../pr-review/lifecycle.mjs";
@@ -42,11 +43,19 @@ const { values: args } = parseArgs({
     "judge-model": string,
     "save-candidates": string,
     "from-candidates": string,
+    "candidate-revision": string,
+    "verify-findings": { type: "boolean" },
+    "consequence-policy": { type: "boolean" },
     cap: string,
   },
 });
 const judge = args["judge-model"]?.trim();
 if (judge !== undefined && (!judge || !args.live)) throw Error("--judge-model requires --live and a model name");
+const verify = args["verify-findings"];
+const consequences = args["consequence-policy"];
+if (consequences && !verify) throw Error("--consequence-policy requires --verify-findings");
+if (verify && (!args.live || !judge || !args["from-candidates"]))
+  throw Error("--verify-findings requires --live, --judge-model and --from-candidates");
 const fixture = args.fixture ? JSON.parse(readFileSync(args.fixture, "utf8")) : null;
 const repo = args.repo ?? fixture?.repo ?? "local/repo";
 if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) throw Error("Expected --repo owner/name");
@@ -128,16 +137,17 @@ function fusion({ pr, history, files, patch, delta, comments, grade, bundle }) {
     write("files.json", files);
     write("diff.patch", patch);
     if (delta !== null) write("since-last-review.patch", delta);
-    write("review-history.json", history);
     for (const name of ["reviews", "review-comments"]) write(name + ".json", []);
     write(
       "issue-comments.json",
       comments.filter((c) => !/^\s*@pi\b/i.test(c.body))
     );
-    copyFileSync(path.join(root, "pr-review/contract.md"), path.join(input, "contract.md"));
     if (git("ls-tree", pr.base_sha, "--", ".github/pi/review.md").startsWith("100")) {
       write("review-guidance.md", git("show", `${pr.base_sha}:.github/pi/review.md`));
     }
+    if (verify) return verifyFindings({ slots: bundle.slots, judge, history, files, input, tree, temp, write, consequences });
+    write("review-history.json", history);
+    copyFileSync(path.join(root, "pr-review/contract.md"), path.join(input, "contract.md"));
     const output = path.join(temp, "outputs");
     const command = [path.join(root, "pr-review-fusion/fusion.mjs")];
     const archive = path.join(work, "reviewers.json");
@@ -295,7 +305,16 @@ function replay() {
       files: files.length,
       patchBytes: Buffer.byteLength(delta ?? patch),
     };
-    if (args.live || fixture) {
+    if (verify) {
+      const trial = fusion({ pr, history, files, patch, delta, comments, bundle });
+      const { grades, failures } = score(trial.findings, fixture?.concepts, round.grade);
+      if (simulation && !prior.accepted.includes(simulation.comment?.id)) failures.push("dismissal not exercised");
+      if (failures.length) {
+        row.failures = failures;
+        process.exitCode = 1;
+      }
+      Object.assign(row, trial, { grades, candidateDigest: bundle.digest, reusedCandidates: true });
+    } else if (args.live || fixture) {
       const {
         result,
         models,
@@ -382,7 +401,10 @@ function replay() {
           ...(fixture?.descriptions ? [] : ["PR description"]),
         ],
         seeded: Boolean(seed),
-        publications: rows.filter((r) => r.publish).length,
+        publications: verify ? undefined : rows.filter((r) => r.publish).length,
+        verificationOnly: verify,
+        consequencePolicy: consequences,
+        candidateRevision: args["candidate-revision"],
         rows,
       },
       null,

@@ -174,6 +174,7 @@ test("offline replay uses git objects, not uncommitted changes, and reports expe
   const root = path.join(cwd, "engine");
   for (const file of [
     "backtest/cli.mjs",
+    "backtest/verify.mjs",
     "backtest/progress.mjs",
     "backtest/evaluate.mjs",
     "backtest/descriptions.mjs",
@@ -197,6 +198,17 @@ test("offline replay uses git objects, not uncommitted changes, and reports expe
     [
       "import { readFileSync, existsSync, appendFileSync } from 'node:fs';",
       "import { setOutput } from './lib/common.mjs';",
+      "if (!process.argv[2]) {",
+      "  const p = process.env.PI_ACTION_PROMPT;",
+      "  if (p.includes('VERDICT') || p.includes('reviewer-a') || process.env.PI_FUSION_MODELS) process.exit(1);",
+      "  if (existsSync('../work/in/review-history.json') || existsSync('../work/reviewers.json')) process.exit(1);",
+      "  appendFileSync(import.meta.dirname+'/trace','v');",
+      "  setOutput('turns','3'); setOutput('model-used',process.env.PI_ACTION_MODEL);",
+      "  const first = readFileSync('x.js','utf8')==='1';",
+      "  const kind = p.includes('recovery-guidance:') ? {consequence:first?'degradation':'cosmetic'} : {material:first};",
+      "  setOutput('result',JSON.stringify({introduced:true,reachable:true,demonstrable:true,actionable:true,...kind,evidence:'x.js:1 shows the changed result on the supported input.'}));",
+      "  process.exit(0);",
+      "}",
       "const dir = process.env.PI_FUSION_CONTEXT_DIR;",
       "const h = JSON.parse(readFileSync(dir + '/review-history.json'));",
       "if (process.argv[2] !== '--review') process.exit(1);",
@@ -320,10 +332,37 @@ test("offline replay uses git objects, not uncommitted changes, and reports expe
     ]
   );
   assert.equal(paired.frozenHistory, true);
+  writeFileSync(trace, "");
+  const trial = invoke("--checkpoint", "trial.json", [...replayPair, "--verify-findings"]);
+  assert.equal(readFileSync(trace, "utf8"), "vv"); // duplicate merged; prior independently rechecked
+  assert.deepEqual(trial.rows.map((r) => r.assessments.map((x) => x.disposition)), [["block"], ["advisory"]]);
+  assert.deepEqual(trial.rows.map((r) => r.verdict), ["request-changes", "approve"]);
+  assert.deepEqual(trial.rows.map((r) => r.candidateDigest), paired.rows.map((r) => r.candidateDigest));
+  assert.throws(() => invoke("--resume", "trial.json", replayPair), (e) => /does not match/.test(e.stderr));
+  const policy = [...replayPair, "--verify-findings", "--consequence-policy"];
+  assert.throws(() => invoke("--resume", "trial.json", policy), (e) => /does not match/.test(e.stderr));
+  const categorized = invoke("--checkpoint", "policy.json", policy);
+  assert.equal(categorized.consequencePolicy, true);
+  assert.deepEqual(categorized.rows.map((r) => r.assessments[0].disposition), ["advisory", "discard"]);
+  assert.deepEqual(categorized.rows.map((r) => r.open), [0, 0]);
+  assert.deepEqual(categorized.rows.map((r) => r.candidateDigest), paired.rows.map((r) => r.candidateDigest));
   assert.throws(
     () => invoke("--checkpoint", "bad.json", [...replayPair, "--cap", "7"]),
     (e) => /does not match/.test(e.stderr)
   );
+  const gitEngine = (...args) => git("-C", root, ...args);
+  gitEngine("init", "-q");
+  gitEngine("add", "backtest", "pr-review", "pr-review-fusion", "lib", "runner.mjs");
+  gitEngine("-c", "user.name=Test", "-c", "user.email=test@example.org", "-c", "commit.gpgsign=false", "commit", "-qm", "capture");
+  const original = gitEngine("rev-parse", "HEAD");
+  const source = path.join(root, "backtest/cli.mjs");
+  const before = readFileSync(source, "utf8");
+  writeFileSync(source, before + "\n// experiment\n");
+  assert.throws(() => invoke("--checkpoint", "changed.json", replayPair), (e) => /does not match/.test(e.stderr));
+  const frozen = [...replayPair, "--verify-findings", "--candidate-revision", original];
+  assert.equal(invoke("--checkpoint", "old.json", frozen).candidateRevision, original);
+  assert.throws(() => invoke("--checkpoint", "wrong.json", [...frozen, "--cap", "7"]), (e) => /does not match/.test(e.stderr));
+  writeFileSync(source, before);
   const saved = path.join(cwd, "pairs/1.json");
   const snapshot = JSON.parse(readFileSync(saved, "utf8"));
   snapshot.data.slots[0].result = "VERDICT: approve";
