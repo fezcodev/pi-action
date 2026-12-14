@@ -14,7 +14,7 @@ import path from "node:path";
 
 import { checkpoint, partialMarker, prepareHistory, priorFindings, scope } from "./lifecycle.mjs";
 import { completedChecks } from "./evidence.mjs";
-import { api, env, fail, warn } from "../lib/common.mjs";
+import { api, env, fail, summary, warn } from "../lib/common.mjs";
 import { HISTORY_FILE, SINCE_LAST_REVIEW_FILE, parseRoundCap, reviewHistory } from "./review.mjs";
 
 const TITLE = "pi-pr-review";
@@ -49,11 +49,13 @@ const reviews = readJson("reviews.json");
 if (process.env.PI_FETCH_CHECKS === "true") {
   const res = ghApi(
     "repos/" + repo + "/commits/" + headSha + "/check-runs?per_page=100",
-    ["--jq", "[.check_runs[] | {name,head_sha,conclusion,completed_at}]"],
+    ["--paginate", "--jq", ".check_runs[] | {name,head_sha,conclusion,completed_at} | tojson"],
     process.env.PI_CHECKS_TOKEN
   );
   try {
-    pr.checks = completedChecks(JSON.parse(res.stdout), headSha, new Date().toISOString());
+    if (res.status !== 0) throw Error("Incomplete check metadata");
+    const checks = res.stdout.split("\n").filter(Boolean).map((row) => JSON.parse(row));
+    pr.checks = completedChecks(checks, headSha, new Date().toISOString());
   } catch {
     pr.checks = [];
     warn(TITLE, "Check metadata unavailable; continuing without it (checks: read).");
@@ -65,7 +67,7 @@ const history = reviewHistory(ours, headSha, roundCap, bot);
 const previous = checkpoint(reviews, bot);
 const comments = existsSync(path.join(contextDir, "issue-comments.json")) ? readJson("issue-comments.json") : [];
 const permissions = new Map();
-const findings = priorFindings(previous, comments, (login) => {
+function canDismiss(login) {
   if (!permissions.has(login)) {
     const response = api(
       "GET",
@@ -74,10 +76,14 @@ const findings = priorFindings(previous, comments, (login) => {
       { allowFailure: true }
     );
     permissions.set(login, ["admin", "maintain", "write"].includes(response?.permission));
-    if (!permissions.get(login)) warn(TITLE, "Ignoring dismissal: could not verify repository write permission.");
   }
   return permissions.get(login);
+}
+const ignored = new Map();
+const findings = priorFindings(previous, comments, canDismiss, (reason) => {
+  ignored.set(reason, (ignored.get(reason) ?? 0) + 1);
 });
+for (const [reason, count] of ignored) summary(`- Ignored Pi dismissal (×${count}): ${reason}`);
 prepareHistory(history, pr, previous, findings, bot);
 if (bot) {
   const save = (name, data) => writeFileSync(path.join(contextDir, name), JSON.stringify(data));

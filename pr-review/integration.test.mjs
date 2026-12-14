@@ -4,6 +4,7 @@ import { execFileSync } from "node:child_process";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import { tmpdir } from "node:os";
+import { parseGithubOutput } from "../pr-review-fusion/fusion-lib.mjs";
 
 const answer = (findings, fixed = []) =>
   `VERDICT: ${findings.length ? "request-changes" : "approve"}\n${JSON.stringify({
@@ -25,7 +26,7 @@ const bug = {
   fix: "Check it.",
 };
 
-test("prefetch → apply: same finding updates existing checkpoint, authorized dismissal clears it, old block collapses", (t) => {
+function github(t) {
   const dir = mkdtempSync(path.join(tmpdir(), "pi-gh-test-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const save = (name, data) => writeFileSync(path.join(dir, name), JSON.stringify(data));
@@ -45,16 +46,28 @@ if (args[1] === 'graphql') {
   if (args.some(a => a.includes('viewer { login }'))) console.log('pi[bot]');
   else if (args.some(a => a.includes('minimizeComment'))) fs.writeFileSync('collapsed','yes');
   else send({data:{repository:{pullRequest:{headRefOid:pr.head_sha, baseRefName:'main',reviews:{nodes:data.map(r => ({...r,id:r.node_id,databaseId:r.id,viewerDidAuthor:true,submittedAt:r.submitted_at,isMinimized:false}))}}}}});
+} else if (args[1].includes('/check-runs')) {
+  if (!args.includes('--paginate') || !args.at(-1).includes('tojson')) process.exit(1);
+  const check = {conclusion:'success',completed_at:'2026-01-01T00:00:01Z',head_sha:pr.head_sha};
+  send({...check,name:'Test'});
+  if (process.env.FAIL_PAGE) process.exit(1);
+  send({...check,name:'Build'});
 } else if (args.includes('--paginate')) data.forEach(send);
-else if (args[1].includes('/check-runs')) send([{name:'Test',conclusion:'success',completed_at:'2026-01-01T00:00:01Z',head_sha:pr.head_sha}]);
 else if (args[1].includes('/compare/')) console.log(args.includes('--jq') ? 'ahead' : 'delta');
 else if (args[2] === 'GET' && args[3].endsWith('permission')) send({permission:'write'});
 else if (args[2] === 'GET') send({state:'open',head:{sha:pr.head_sha},base:{ref:pr.base,sha:'f'.repeat(40)}});
 else {
   const input = JSON.parse(fs.readFileSync(0,'utf8'));
-  if (args[2] === 'PUT') data.at(-1).body = input.body;
+  if (input.event === 'APPROVE' && process.env.DENY_APPROVAL) {
+    console.error('GitHub Actions is not permitted to approve pull requests (HTTP 403)');
+    process.exit(1);
+  }
+  if (args[2] === 'PUT') {
+    if (!args[3].endsWith('/reviews/'+data.at(-1).id)) process.exit(1);
+    data.at(-1).body = input.body;
+  }
   else if (args[2] === 'POST') data.push({...input,id:data.length+1,node_id:'node'+data.length,
-    user:{type:'Bot',login:'pi[bot]'},state:input.event==='APPROVE'?'APPROVED':'CHANGES_REQUESTED',
+    user:{type:'Bot',login:process.env.BOT || 'pi[bot]'},state:{APPROVE:'APPROVED',COMMENT:'COMMENTED',REQUEST_CHANGES:'CHANGES_REQUESTED'}[input.event],
     submitted_at:'2026-01-01T01:00:0'+data.length+'Z'});
   else process.exit(1);
   fs.writeFileSync('db.json',JSON.stringify(data));
@@ -63,7 +76,8 @@ else {
 `,
     { mode: 0o755 }
   );
-  function run(head, result, comments = [], dry = false) {
+  function run(head, result, comments = [], extra = {}) {
+    writeFileSync(path.join(dir, "outputs"), "");
     save("pr.json", { head_sha: head, base: "main", base_sha: "b".repeat(40) });
     save(
       "reviews.json",
@@ -72,7 +86,12 @@ else {
     save("issue-comments.json", comments);
     const env = {
       PATH: dir + path.delimiter + process.env.PATH,
-      PI_REVIEW_BOT: "resolve-viewer",
+      PI_REVIEW_BOT: extra.BOT || "resolve-viewer",
+      PI_MODEL_USED: "cpa/test-model",
+      GITHUB_OUTPUT: path.join(dir, "outputs"),
+      GITHUB_STEP_SUMMARY: path.join(dir, "summary"),
+      GITHUB_REPOSITORY: "org/repo",
+      GITHUB_RUN_ID: "11",
       PI_FETCH_CHECKS: "true",
       PI_REPO: "org/repo",
       PI_CONTEXT_DIR: dir,
@@ -80,21 +99,61 @@ else {
       PI_HEAD_SHA: head,
       PI_BASE_REF: "main",
       PI_RESULT: result,
-      PI_DRY_RUN: String(dry),
+      ...extra,
     };
     for (const file of ["fetch-history.mjs", "apply.mjs"])
       execFileSync(process.execPath, [path.join(import.meta.dirname, file)], { cwd: dir, env });
     return read("db.json");
   }
+  const outputs = () => parseGithubOutput(readFileSync(path.join(dir, "outputs"), "utf8"));
+  return { dir, run, read, outputs };
+}
+
+test("approval denial reuses a fallback comment, but successful approval supersedes it", (t) => {
+  const { run, outputs } = github(t);
+  const head = "a".repeat(40);
+  const blocked = { BOT: "github-actions[bot]", DENY_APPROVAL: "true" };
+  assert.equal(run(head, answer([]), [], blocked)[0].state, "COMMENTED");
+  assert.equal(outputs().event, "COMMENT");
+  const retry = run(head, answer([]), [], { ...blocked, GITHUB_RUN_ID: "24" });
+  assert.equal(retry.length, 1);
+  assert.match(retry[0].body, /actions\/runs\/24/);
+  assert.equal(outputs().event, "");
+  const restored = run(head, answer([]), [], { BOT: blocked.BOT });
+  assert.equal(restored.length, 2);
+  assert.equal(restored[1].state, "APPROVED");
+  assert.equal(outputs().event, "APPROVE");
+});
+
+test("check pagination failure drops incomplete metadata and edited commands get a safe summary", (t) => {
+  const { dir, run, read } = github(t);
+  const head = "a".repeat(40);
+  run(head, answer([bug]));
+  const comment = { author_type: "User", id: 1, body: "@pi dismiss 1 untrusted", created_at: "2026-01-01T02:00:00Z", updated_at: "later" };
+  run(head, answer([{ ...bug, id: 1 }]), [comment], { FAIL_PAGE: "true" });
+  assert.deepEqual(read("pr.json").checks, []);
+  const log = readFileSync(path.join(dir, "summary"), "utf8");
+  assert.match(log, /Ignored Pi dismissal.*Edited/);
+  assert.doesNotMatch(log, /untrusted/);
+});
+
+test("prefetch → apply: same finding updates existing checkpoint, authorized dismissal clears it, old block collapses", (t) => {
+  const { dir, run, read, outputs } = github(t);
   const a = "a".repeat(40),
     b = "c".repeat(40);
-  assert.equal(run(a, answer([bug]), [], true).length, 0);
+  assert.equal(run(a, answer([bug]), [], { PI_DRY_RUN: "true" }).length, 0);
   const first = run(a, answer([bug]));
   assert.equal(first[0].state, "CHANGES_REQUESTED");
-  assert.equal(read("pr.json").checks[0].name, "Test");
+  assert.deepEqual(read("pr.json").checks.map((c) => c.name), ["Test", "Build"]);
+  assert.ok(first[0].body.includes("Automated review by Pi (`test-model`)"));
+  const refreshed = run(b, answer([{ ...bug, id: 1 }]), [], { PI_MODEL_USED: "model1 + model2", GITHUB_RUN_ID: "12" });
+  assert.equal(refreshed.length, 1);
+  assert.ok(refreshed[0].body.includes(`/blob/${b}/x.js#L1`));
+  assert.match(refreshed[0].body, /model1 \+ model2.*actions\/runs\/12/);
+  assert.equal(outputs().event, "");
+  assert.equal(read("review-history.json").scope, "incremental");
   const second = run(b, answer([{ ...bug, id: 1, line: 4 }]));
   assert.match(second[0].body, /x.js#L4/);
-  assert.equal(read("review-history.json").scope, "incremental");
   assert.equal(second.length, 1);
   assert.notEqual(first[0].body, second[0].body);
   const date = "2026-01-01T01:01:00Z";

@@ -80,6 +80,19 @@ test("format recovery is bounded, never changes the verdict or manufactures reso
   }
 });
 
+test("format repair accepts escaped strings and wrapped evidence, never a changed claim", async () => {
+  const path = 'src/"count".js';
+  const evidence = 'The `count` guard now excludes "empty" entries.';
+  const repaired = "VERDICT: approve\n" + JSON.stringify({ findings: [], fixed: [{ id: 1, path, line: 4, evidence }] });
+  const original = repaired.replace("now excludes", "now\r\n  excludes");
+  assert.equal(await repairFormat(original, async () => repaired), repaired);
+  const plain = repaired.replace("`count`", "count");
+  assert.equal(await repairFormat(original, async () => plain), plain);
+  for (const change of [repaired.replace("excludes", "includes"), repaired.replace("src/", "lib/")]) {
+    assert.equal(await repairFormat(original, async () => change), original);
+  }
+});
+
 test("private checkpoint survives interruption; changed inputs and accidental overwrite rejected", (t) => {
   const dir = mkdtempSync(path.join(tmpdir(), "replay-state-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));

@@ -2,7 +2,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { api, env, fail, run, setOutput, summary, warn, paginate } from "../lib/common.mjs";
-import { checkpoint, publication, updateCheckpoint } from "./lifecycle.mjs";
+import { checkpoint, publication } from "./lifecycle.mjs";
 import { postWithRecovery } from "./post.mjs";
 import { hasReviewOrder, leakedSecrets, reviewsToCollapse, staleBlockingReviews } from "./review.mjs";
 
@@ -29,6 +29,7 @@ try {
     files: read("files.json"),
     result: process.env.PI_RESULT,
     mode,
+    model: env("PI_MODEL_USED"),
     partial: partialDiff,
     repo,
     server: env("GITHUB_SERVER_URL", "https://github.com"),
@@ -81,7 +82,8 @@ function checkSnapshot(reviews) {
 const before = list();
 checkSnapshot(before);
 const prior = before.find((r) => r.id === history.previous?.review);
-function postReview(event) {
+function writeReview(event, reuse) {
+  if (reuse && prior.body.trim() === body.trim()) return prior;
   return postWithRecovery({
     event,
     body,
@@ -89,35 +91,35 @@ function postReview(event) {
     bot: history.bot,
     list,
     checkSnapshot,
-    post: () => api("POST", route + "/reviews", { commit_id: headSha, event, body }),
+    prior: reuse ? prior : undefined,
+    post: () =>
+      reuse
+        ? api("PUT", route + "/reviews/" + prior.id, { body })
+        : api("POST", route + "/reviews", { commit_id: headSha, event, body }),
   });
 }
 
-let event = plan.event;
+let { event, reuse } = plan;
 let review;
 try {
-  if (plan.reuse) {
-    const updated = plan.relocated ? plan.body : updateCheckpoint(prior.body, plan.metadata);
-    if (updated !== prior.body) api("PUT", route + "/reviews/" + prior.id, { body: updated });
-    review = prior;
-    summary("Existing review retained; no duplicate posted.");
-  } else {
-    review = await postReview(event);
-  }
+  review = await writeReview(event, reuse);
 } catch (error) {
-  // GITHUB_TOKEN may not approve unless the repo allows it; say the same thing as a comment.
-  if (event !== "APPROVE" || !/not permitted to approve/i.test(error.message)) throw error;
+  // Retry formal approval on each run in case the repository now allows it.
+  if (reuse || event !== "APPROVE" || !/not permitted to approve/i.test(error.message)) throw error;
   warn(
     TITLE,
     'This token may not approve pull requests (enable "Allow GitHub Actions to create and approve pull requests" ' +
-      "or use an App); posting the approval as a comment."
+      "or use an App); using a comment instead."
   );
+  checkSnapshot(list());
   event = "COMMENT";
-  review = await postReview(event);
+  reuse = plan.reuseFallback;
+  review = await writeReview(event, reuse);
 }
-setOutput("event", plan.reuse ? "" : event);
+setOutput("event", reuse ? "" : event);
 setOutput("review-url", review.html_url ?? "");
-if (!plan.reuse) summary(`Posted ${event}: ${review.html_url ?? ""}`);
+if (reuse) summary("Existing review retained; no duplicate posted.");
+else summary(`Posted ${event}: ${review.html_url ?? ""}`);
 
 // Cleanup is best-effort: a failure here never un-posts the review.
 try {

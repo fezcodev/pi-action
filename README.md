@@ -77,9 +77,9 @@ in a reusable workflow in a repository of your own and keep your defaults there.
 - **One current review.** Clean approvals say “✅ No blocking issues.” Only concrete failures
   introduced or worsened by this PR belong in a change request. Findings have stable numbers,
   links to code and a proposed fix. No optional tasks or review history in the conversation.
-  Unchanged blockers keep the existing review. When only lines move, Pi updates the links in
-  place. Rewording and ordering do not trigger a new review. The hidden checkpoint advances
-  after each complete review. The `event` output is then empty. Changed
+  Unchanged blockers keep the existing review. Pi refreshes its code links, model label, run
+  link and hidden checkpoint in place. If GitHub still denies formal approval for the same
+  head, Pi reuses its fallback comment. The `event` output is empty on reuse. Changed
   findings and approvals on new commits get fresh reviews. Superseded reviews by the same bot
   are minimized as outdated on a best-effort basis, not deleted. Partial reviews cannot approve,
   hide prior findings or establish coverage. Comment mode leaves active formal blocks alone.
@@ -97,7 +97,10 @@ in a reusable workflow in a repository of your own and keep your defaults there.
   and timestamps for this exact head. Pi gets no job logs. Checks still running at snapshot time
   are absent; missing permission is nonfatal. In the same repository this uses the workflow
   token in prefetch, independently of the App used for posting. Cross-repository reviews use
-  the prefetch identity. CI is evidence for covered behavior, not an automatic approval.
+  the supplied token. For cross-repository App reviews, checks are off by default. Set
+  `app-checks-read: true` only if the installation already has Checks read access; otherwise
+  token creation will fail. This adds checks to the read token (also used by optional Bash),
+  not the posting token. CI is evidence for covered behavior, not an automatic approval.
 - **Output format:** every reviewer and verifier receives the contract inline. For malformed
   JSON with an explicit verdict, the runner can make one tool-free formatting attempt (same
   model, at most 60 seconds within the remaining turn and timeout budget). It cannot change
@@ -121,15 +124,19 @@ Use `1, 3` or `all` in place of `2` to dismiss multiple current findings. Includ
 that line. Numbers do not get reassigned when an issue is fixed. Only unedited comments after
 that review by a GitHub User with verified repository write, maintain or admin permission count.
 Checks use the account GitHub reports; a personal token acts as its owner. Unverifiable commands
-are ignored. The original comment holds the reason; the checkpoint records who and which comment.
+are ignored. Check the Actions summary for rejected commands, including edits, invalid numbers
+and commands after incomplete reviews. Correct a typo by posting a new comment. The original
+comment holds the reason; the checkpoint records who and which comment.
 Dismissing the entire review through GitHub settles the findings in that review. Neither path
 waives other checks, authorizes merging or counts as human approval.
 
 By default commands take effect **on the next review**. For immediate re-review on dismissal or
 `@pi review`, also install [pi-review-commands.yml](examples/workflows/pi-review-commands.yml)
 on the default branch. Match your primary action, mode, concurrency group, bot and guidance.
-The example checks permission and same-repository origin before checkout, pins the reviewed SHA,
-and runs only the read-only review, never project scripts. Keep both workflows on the same
+The example checks write access and same-repository origin, then pins GitHub’s test merge after
+checking both parent SHAs. Review links and verdicts still target the PR head. If the merge is
+missing or stale, retry after GitHub updates it or conflicts are resolved. The workflow runs
+only the read-only review, never project scripts. Keep both workflows on the same
 version. Use one review workflow per identity and PR; switching bots starts new history.
 
 ## PR review fusion

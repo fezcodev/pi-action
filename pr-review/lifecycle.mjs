@@ -36,7 +36,7 @@ export function parseCommand(body) {
   return { ids: match[1].toLowerCase() === "all" ? "all" : match[1].split(",").map(Number), reason };
 }
 
-export function priorFindings(previous, comments, canDismiss) {
+export function priorFindings(previous, comments, canDismiss, onIgnored = () => {}) {
   let open = previous?.open ?? [];
   const dismissed = [...(previous?.dismissed ?? [])];
   const accepted = [];
@@ -45,19 +45,24 @@ export function priorFindings(previous, comments, canDismiss) {
     open = [];
   }
   for (const comment of comments) {
+    if (comment.author_type !== "User" || !/^\s*@pi[ \t]+dismiss\b/i.test(comment.body)) continue;
+    if (previous && Date.parse(comment.created_at) < Date.parse(previous.submitted)) continue;
     const command = parseCommand(comment.body);
-    if (
-      !command ||
-      previous?.afterPartial ||
-      !open.length ||
-      comment.author_type !== "User" ||
-      !comment.id ||
-      comment.updated_at !== comment.created_at ||
-      !(Date.parse(comment.created_at) > Date.parse(previous.submitted))
-    )
+    let reason;
+    if (!comment.id || comment.updated_at !== comment.created_at)
+      reason = "Edited or unidentified comment. Post a new command.";
+    else if (!command) reason = "Expected @pi dismiss followed by finding numbers or all, then a reason on the same line.";
+    else if (previous?.afterPartial) reason = "The last review was incomplete. Wait for a complete review.";
+    else if (!open.length) reason = "No open findings from a complete review.";
+    else if (!(Date.parse(comment.created_at) > Date.parse(previous.submitted))) reason = "Comment must follow the review.";
+    else if (command.ids !== "all" && !command.ids.every((id) => open.some((f) => f.id === id)))
+      reason = "One or more finding numbers are not open. Use the current review's numbers.";
+    else if (!canDismiss(comment.author)) reason = "Could not verify repository write permission.";
+    if (reason) {
+      onIgnored(reason);
       continue;
+    }
     const ids = command.ids === "all" ? open.map((f) => f.id) : command.ids;
-    if (!ids.every((id) => open.some((f) => f.id === id)) || !canDismiss(comment.author)) continue;
     dismissed.push(
       ...open.filter((f) => ids.includes(f.id)).map((f) => ({ ...f, by: comment.author, comment: comment.id }))
     );
@@ -165,7 +170,7 @@ export function assess(result, history, files) {
   return { open, next, verdict, step, fixed };
 }
 
-export function publication({ history, pr, files, result, mode, partial, repo, server = "https://github.com" }) {
+export function publication({ history, pr, files, result, mode, partial, repo, model, server = "https://github.com" }) {
   const assessed = assess(result, history, files);
   const { open, next, verdict } = assessed;
   const previous = history.previous;
@@ -178,15 +183,18 @@ export function publication({ history, pr, files, result, mode, partial, repo, s
   const step = (same && previous.step) || assessed.step;
   const event = partial && !open.length ? "COMMENT" : planReview({ verdict }, mode).event;
   const expected = { APPROVE: "APPROVED", REQUEST_CHANGES: "CHANGES_REQUESTED", COMMENT: "COMMENTED" }[event];
-  const reuse = Boolean(
+  const reusable = Boolean(
     !partial &&
       same &&
       !previous.afterPartial &&
-      previous.event === expected &&
       previous.step === step &&
       (open.length || previous.head === pr.head_sha)
   );
+  const reuse = reusable && previous.event === expected;
+  const reuseFallback =
+    reusable && event === "APPROVE" && previous.plannedEvent === "APPROVE" && previous.event === "COMMENTED";
   const state = {
+    plannedEvent: event,
     base: pr.base,
     baseSha: pr.base_sha,
     head: pr.head_sha,
@@ -220,15 +228,7 @@ export function publication({ history, pr, files, result, mode, partial, repo, s
       .filter(Boolean)
       .join("\n\n");
   }
-  const body = `${visible}\n\n${footer("Automated review")}\n${REVIEW_MARKER}\n${metadata}\n`;
+  const body = `${visible}\n\n${footer("Automated review", model)}\n${REVIEW_MARKER}\n${metadata}\n`;
   if (body.length > 65000) throw Error("Review too large to publish safely");
-  const relocated = reuse && open.some((f, i) => previous.open[i].line !== f.line);
-  return { body, metadata, visible, state, reuse, relocated, event, verdict, fixed: assessed.fixed };
-}
-
-export function updateCheckpoint(body, metadata) {
-  if (!marker.test(body)) throw Error("Missing review checkpoint");
-  const updated = body.replace(marker, `${metadata}\n`);
-  if (updated.length > 65000) throw Error("Review checkpoint too large");
-  return updated;
+  return { body, visible, state, reuse, reuseFallback, event, verdict, fixed: assessed.fixed };
 }

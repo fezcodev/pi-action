@@ -8,7 +8,6 @@ import {
   priorFindings,
   publication,
   scope,
-  updateCheckpoint,
 } from "./lifecycle.mjs";
 import { postWithRecovery } from "./post.mjs";
 
@@ -120,6 +119,40 @@ test("only unedited, later, authorized human commands against displayed IDs coun
   assert.equal(history({ ...previous, event: "DISMISSED" }).open.length, 0);
 });
 
+test("ignored current commands explain rejection without repeating comment text or older commands", () => {
+  for (const [prior, change, pattern] of [
+    [previous, { updated_at: "later" }, /Edited/],
+    [previous, { body: "@pi dismiss 1" }, /reason/],
+    [previous, { body: "@pi dismiss 2, 9 private" }, /not open/],
+    [{ ...previous, afterPartial: true }, {}, /incomplete/],
+    [null, {}, /No open/],
+    [previous, {}, /permission/],
+  ]) {
+    const reasons = [];
+    const comments = [{ ...comment, ...change }];
+    const findings = priorFindings(prior, comments, () => false, (reason) => reasons.push(reason));
+    assert.deepEqual(findings.accepted, []);
+    assert.equal(reasons.length, 1);
+    assert.match(reasons[0], pattern);
+    assert.doesNotMatch(reasons[0], /private|unrelated/);
+  }
+  const old = { ...comment, created_at: "2025-01-01T00:00:00Z" };
+  priorFindings(previous, [old], assert.fail, assert.fail);
+  assert.deepEqual(parseCommand(" \n @PI\tDISMISS 2 reason  \n").ids, [2]);
+});
+
+test("only a same-head fallback comment is eligible for fallback reuse", () => {
+  for (const mode of ["comment", "verdict"]) {
+    const body = plan(initial, result(), { mode }).body;
+    const prior = checkpoint([{ ...review, state: "COMMENTED", body }], bot);
+    const retry = plan(history(prior), result());
+    assert.equal(retry.reuse, false);
+    assert.equal(retry.reuseFallback, mode === "verdict");
+    const pushed = { ...pr, head_sha: "c".repeat(40) };
+    assert.equal(plan(history(prior), result(), { pr: pushed }).reuseFallback, false);
+  }
+});
+
 test("missing, repeated, invented, mismatched and unrelated findings cannot pass validation", () => {
   for (const answer of [
     "VERDICT: approve",
@@ -139,7 +172,7 @@ test("missing, repeated, invented, mismatched and unrelated findings cannot pass
   assert.equal(reintroduced.state.open[0].id, 3);
 });
 
-test("unchanged blockers update only checkpoint; one escalation; a new head needs new approval", () => {
+test("unchanged blockers refresh in place; one escalation; a new head needs new approval", () => {
   const pushed = { ...pr, head_sha: "c".repeat(40) };
   const second = history(previous, [], pushed);
   const unchanged = plan(second, result(second.open), { pr: pushed });
@@ -147,15 +180,15 @@ test("unchanged blockers update only checkpoint; one escalation; a new head need
   const moved = [{ ...second.open[0], line: 100, title: "Reworded" }, second.open[1]];
   const shifted = plan(second, result(moved.reverse()), { pr: pushed });
   assert.equal(shifted.reuse, true);
-  assert.equal(shifted.relocated, true);
+  assert.ok(shifted.body.includes(`/blob/${pushed.head_sha}/a%20b.js#L100`));
   assert.equal(shifted.state.open[0].line, 100);
   assert.equal(
     plan(second, result([{ ...second.open[0], change: "Also occurs when the path is missing." }, second.open[1]]))
       .reuse,
     false
   );
-  const updated = updateCheckpoint(first.body, unchanged.metadata);
-  const stored = checkpoint([{ ...review, body: updated }], bot);
+  assert.ok(unchanged.body.includes(`/blob/${pushed.head_sha}/a%20b.js#L3`));
+  const stored = checkpoint([{ ...review, body: unchanged.body }], bot);
   assert.equal(stored.head, pushed.head_sha);
   assert.equal(stored.round, 2);
   assert.equal(history(stored, [], pushed).round, 2);
@@ -188,6 +221,34 @@ test("partial reviews and other identities never become checkpoints; changed tar
   assert.equal(scope(history()), "full");
   assert.equal(scope({ since_last_review: "diff", past_cap: true }), "verification");
   assert.equal(scope({ since_last_review: "diff" }), "incremental");
+});
+
+test("PUT recovery matches the retained ID on its original commit and stops on intervening edits", async () => {
+  const prior = { ...review, commit_id: pr.head_sha, body: first.body };
+  const updated = { ...prior, body: "updated" };
+  let attempts = 0;
+  const args = {
+    prior, bot, event: first.event, headSha: "c".repeat(40), body: updated.body,
+    wait: async () => {},
+    checkSnapshot: () => {},
+    list: () => [updated],
+    post: () => { attempts++; throw Error("HTTP 502"); },
+  };
+  assert.equal(await postWithRecovery(args), updated);
+  assert.equal(attempts, 1);
+  await assert.rejects(postWithRecovery({ ...args, list: () => [{ ...updated, id: 42 }] }), /changed/);
+  await assert.rejects(postWithRecovery({ ...args, list: () => [{ ...prior, body: "edited" }] }), /changed/);
+  assert.equal(attempts, 3);
+  const recovered = await postWithRecovery({
+    ...args,
+    list: () => [prior],
+    post: () => {
+      if (++attempts === 4) throw Error("connection reset");
+      return { ...updated, node_id: "retained" };
+    },
+  });
+  assert.equal(recovered.node_id, "retained");
+  assert.equal(attempts, 5);
 });
 
 test("ambiguous write is recovered by exact head, identity, event and body; permanent errors never retry", async () => {

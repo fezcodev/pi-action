@@ -38,7 +38,9 @@ Use exactly the settings in [`app-manifest.yml`](../app-manifest.yml):
 | Repository permissions → Metadata | Read-only (mandatory) |
 | Where can this be installed | Only on this account |
 
-Grant nothing else, and in particular not **Workflows**: without it GitHub rejects any push that
+Only cross-repository App reviews with `app-checks-read: true` additionally need **Checks: read**.
+This applies to the prefetch token, not the posting token. Same-repository reviews use the workflow
+GITHUB_TOKEN for checks. Leave **Workflows** disabled: without it GitHub rejects any push that
 touches `.github/workflows/`, whatever the token.
 
 The App's grant is a ceiling, not what each job gets. Every token is minted scoped down to the job:
@@ -48,7 +50,7 @@ The App's grant is a ceiling, not what each job gets. Every token is minted scop
 | Root action (reviews), default | read | read | write |
 | `issue-triage` agent / apply step | read / — | read / write | read / — |
 | `issue-fix` agent / apply step | read / write | read / write | read / write |
-| `pr-review` agent / post step | read / read | read / — | read / write |
+| `pr-review` and `pr-review-fusion` agent / post step | read / read | read / — | read / write |
 
 The agent in `issue-triage` and `issue-fix` only ever holds the read-only token. Writes happen in a
 separate deterministic step after the agent exits, which is what guarantees Pi PRs are always drafts.

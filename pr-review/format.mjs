@@ -33,13 +33,23 @@ export async function repairFormat(original, request) {
     const next = parseResult(text);
     if (next.verdict !== parsed.verdict) return original;
     const body = decodeReport(next.report);
+    // Accept JSON escaping and hard wraps, not paraphrases or changed code punctuation.
+    const unwrapped = parsed.report
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .join(" ");
+    const prose = unwrapped.replace(/(?<!`)`([a-zA-Z_$][\w.$]*)`(?!`)/g, "$1");
+    const present = (value, source = parsed.report) =>
+      typeof value === "string" &&
+      value.length > 0 &&
+      (source.includes(value) || source.includes(JSON.stringify(value).slice(1, -1)));
     // The formatter cannot clear a blocker using newly generated evidence.
     if (
       !Array.isArray(body.fixed) ||
-      body.fixed.some((f) => !f?.evidence || !parsed.report.includes(f.evidence) || !parsed.report.includes(f.path))
+      body.fixed.some((f) => !present(f?.path) || (!present(f.evidence, unwrapped) && !present(f.evidence, prose)))
     )
       return original;
-    if (!Array.isArray(body.findings) || body.findings.some((f) => !f?.path || !parsed.report.includes(f.path)))
+    if (!Array.isArray(body.findings) || body.findings.some((f) => !present(f?.path)))
       return original;
     return text;
   } catch {
