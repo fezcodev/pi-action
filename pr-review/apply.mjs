@@ -1,22 +1,10 @@
 #!/usr/bin/env node
-/**
- * Post the review from the agent's final message: exactly one review, pinned to the
- * commit that was reviewed, then collapse this identity's older Pi reviews. When
- * a newer non-approving review replaces a blocking one, the old block is
- * dismissed so it cannot outlive the findings. With PI_DRY_RUN=true nothing is
- * written; the plan goes to the step summary.
- */
-
-import { api, env, fail, run, setOutput, summary, warn } from "../lib/common.mjs";
-import {
-  buildBody,
-  hasReviewOrder,
-  leakedSecrets,
-  parseResult,
-  planReview,
-  reviewsToCollapse,
-  staleBlockingReviews,
-} from "./review.mjs";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { api, env, fail, run, setOutput, summary, warn, paginate } from "../lib/common.mjs";
+import { checkpoint, publication, updateCheckpoint } from "./lifecycle.mjs";
+import { postWithRecovery } from "./post.mjs";
+import { hasReviewOrder, leakedSecrets, reviewsToCollapse, staleBlockingReviews } from "./review.mjs";
 
 const TITLE = "pi-pr-review";
 
@@ -27,75 +15,113 @@ const baseRef = env("PI_BASE_REF");
 const partialDiff = env("PI_PARTIAL_DIFF") === "true";
 const mode = env("PI_REVIEW_MODE", "verdict");
 const dryRun = env("PI_DRY_RUN") === "true";
-const model = env("PI_MODEL_USED");
-
-if (!repo || !Number.isInteger(pr) || !headSha) {
-  fail(TITLE, "PI_REPO, PI_PR and PI_HEAD_SHA are required.");
-}
-
+const contextDir = env("PI_CONTEXT_DIR");
+if (!repo || !Number.isInteger(pr) || !headSha || !contextDir) fail(TITLE, "Missing reviewed snapshot.");
+const read = (file) => JSON.parse(readFileSync(path.join(contextDir, file), "utf8"));
+const history = read("review-history.json");
+const snapshot = read("pr.json");
+if (snapshot.head_sha !== headSha || snapshot.base !== baseRef) fail(TITLE, "Review snapshot changed.");
 let plan;
-let body;
 try {
-  const result = parseResult(process.env.PI_RESULT);
-  plan = planReview(result, mode);
-  // Without the full diff the agent may not have seen every change, so it cannot vouch for the PR.
-  if (partialDiff && plan.event === "APPROVE") {
-    plan = { ...plan, event: "COMMENT" };
-    warn(TITLE, "The full diff was unavailable, so the approval is posted as a comment.");
-  }
-  body = buildBody({ verdict: plan.verdict, report: result.report, model, partial: partialDiff });
+  plan = publication({
+    history,
+    pr: snapshot,
+    files: read("files.json"),
+    result: process.env.PI_RESULT,
+    mode,
+    partial: partialDiff,
+    repo,
+    server: env("GITHUB_SERVER_URL", "https://github.com"),
+  });
 } catch (error) {
-  fail(TITLE, `The agent did not produce a usable review: ${error.message}`);
+  fail(TITLE, "Unusable review: " + error.message);
 }
-// The agent can read its own environment; prompt-injected PR text must not get a credential posted.
-if (leakedSecrets(body, process.env.PI_GUARDED_SECRETS).length) {
-  fail(TITLE, "The review body contains a credential the agent could read; refusing to post it.");
+const { body } = plan;
+if (leakedSecrets(body + JSON.stringify(plan.state), process.env.PI_GUARDED_SECRETS).length) {
+  fail(TITLE, "Review contains a guarded credential.");
 }
 setOutput("verdict", plan.verdict);
 
 summary(`### Pi review${dryRun ? " (dry run)" : ""}\n`);
 summary(`Verdict: **${plan.verdict}** · event: \`${plan.event}\`\n`);
 
+summary(
+  "Scope: " +
+    history.scope +
+    " · round " +
+    history.round +
+    " · " +
+    plan.state.open.length +
+    " outstanding · " +
+    plan.fixed.length +
+    " fixed · " +
+    history.accepted.length +
+    " dismissals accepted"
+);
 if (dryRun) {
-  summary(`<details><summary>Review body</summary>\n\n${body}\n</details>`);
+  summary(`<details><summary>Review body</summary>\n\n${plan.visible}\n</details>`);
   setOutput("event", plan.event);
   process.exit(0);
 }
 
-// A push after the snapshot means a newer run reviews the new head; this one
-// is stale and must not post.
-const live = api("GET", `repos/${repo}/pulls/${pr}`);
-if (live.head.sha !== headSha) {
-  warn(TITLE, `PR head moved from ${headSha.slice(0, 7)} to ${live.head.sha.slice(0, 7)} during review; not posting.`);
-  process.exit(0);
+const route = "repos/" + repo + "/pulls/" + pr;
+const list = () =>
+  paginate(route + "/reviews?per_page=100").map((r) => ({ ...r, author: r.user.login, author_type: r.user.type }));
+function checkSnapshot(reviews) {
+  const live = api("GET", route);
+  if (
+    live.state !== "open" ||
+    live.head.sha !== headSha ||
+    live.base.ref !== baseRef ||
+    live.base.sha !== snapshot.base_sha
+  ) {
+    warn(TITLE, "PR changed since review; not posting.");
+    process.exit(0);
+  }
+  const current = checkpoint(reviews, history.bot);
+  if (JSON.stringify(current) !== JSON.stringify(history.previous))
+    fail(TITLE, "Another review changed the checkpoint; rerun.");
 }
-if (baseRef && live.base.ref !== baseRef) {
-  warn(TITLE, `PR was retargeted from ${baseRef} to ${live.base.ref} during review; not posting.`);
-  process.exit(0);
-}
-
+const before = list();
+checkSnapshot(before);
+const prior = before.find((r) => r.id === history.previous?.review);
 function postReview(event) {
-  return api("POST", `repos/${repo}/pulls/${pr}/reviews`, { commit_id: headSha, event, body });
+  return postWithRecovery({
+    event,
+    body,
+    headSha,
+    bot: history.bot,
+    list,
+    checkSnapshot,
+    post: () => api("POST", route + "/reviews", { commit_id: headSha, event, body }),
+  });
 }
 
 let event = plan.event;
 let review;
 try {
-  review = postReview(event);
+  if (plan.reuse) {
+    const updated = plan.relocated ? plan.body : updateCheckpoint(prior.body, plan.metadata);
+    if (updated !== prior.body) api("PUT", route + "/reviews/" + prior.id, { body: updated });
+    review = prior;
+    summary("Existing review retained; no duplicate posted.");
+  } else {
+    review = await postReview(event);
+  }
 } catch (error) {
   // GITHUB_TOKEN may not approve unless the repo allows it; say the same thing as a comment.
   if (event !== "APPROVE" || !/not permitted to approve/i.test(error.message)) throw error;
   warn(
     TITLE,
-    "This token may not approve pull requests (enable \"Allow GitHub Actions to create and approve pull requests\" " +
-      "or use an App); posting the approval as a comment.",
+    'This token may not approve pull requests (enable "Allow GitHub Actions to create and approve pull requests" ' +
+      "or use an App); posting the approval as a comment."
   );
   event = "COMMENT";
-  review = postReview(event);
+  review = await postReview(event);
 }
-setOutput("event", event);
+setOutput("event", plan.reuse ? "" : event);
 setOutput("review-url", review.html_url ?? "");
-summary(`Posted ${event}: ${review.html_url ?? ""}`);
+if (!plan.reuse) summary(`Posted ${event}: ${review.html_url ?? ""}`);
 
 // Cleanup is best-effort: a failure here never un-posts the review.
 try {
@@ -106,9 +132,20 @@ try {
       headRefOid baseRefName
       reviews(last: 100) { nodes { id databaseId submittedAt state isMinimized viewerDidAuthor body } } } } }`;
   const pullRequest = JSON.parse(
-    run("gh", ["api", "graphql", "-F", `owner=${owner}`, "-F", `name=${name}`, "-F", `pr=${pr}`, "-f", `query=${query}`]),
+    run("gh", [
+      "api",
+      "graphql",
+      "-F",
+      `owner=${owner}`,
+      "-F",
+      `name=${name}`,
+      "-F",
+      `pr=${pr}`,
+      "-f",
+      `query=${query}`,
+    ])
   ).data.repository.pullRequest;
-  const expectedBase = baseRef || live.base?.ref || "";
+  const expectedBase = baseRef;
   const nodes = pullRequest.reviews.nodes;
   const keepId = review.node_id;
   if (pullRequest.headRefOid !== headSha || (expectedBase && pullRequest.baseRefName !== expectedBase)) {

@@ -13,7 +13,7 @@ branding:
 # 3. Short-circuits with zero judge calls when all surviving reviewers approve cleanly or only
 #    one reviewer survives; otherwise runs an anonymized skeptical verifier pass (`judge-model`)
 #    to deduplicate consensus findings, verify single-reviewer claims against disk, drop false
-#    positives, and downgrade minor caveats to non-blocking notes.
+#    positives, and omit nonblocking observations.
 # 4. Mints a write token only after all agents exit and posts one review via pr-review/apply.mjs.
 
 inputs:
@@ -66,10 +66,8 @@ inputs:
     default: ''
   round-cap:
     description: >-
-      Review rounds (distinct commits reviewed) before the reviewer stops re-reviewing code earlier
-      rounds saw. Later rounds review only the commits since the last review, post no optional
-      notes, and ask the author to rethink the approach if blocking issues remain. Whole number
-      from 1 to 20.
+      Rounds before targeted verification and a one-time suggestion to rethink persistent
+      blockers. Incremental review starts with the first reliable delta. Whole number from 1 to 20.
     required: false
     default: '3'
   github-token:
@@ -102,7 +100,7 @@ inputs:
       cpa/claude-opus-5-5 | cpa/gpt-6.2-sol
       cpa/gpt-6.2-sol | cpa/claude-opus-5-5
   judge-model:
-    description: 'Gateway model for the skeptical synthesizer pass when 2+ reviewers produce findings or notes.'
+    description: 'Gateway model for the skeptical synthesizer pass when 2+ reviewers produce findings.'
     required: false
     default: 'cpa/claude-opus-5-5'
   judge-fallback-models:
@@ -147,7 +145,7 @@ inputs:
     required: false
     default: '20'
   on-rate-limit:
-    description: '`skip` (default) posts nothing and exits 0 when every reviewer model is in quota cooldown; `fail` fails the step.'
+    description: '`skip` (default) posts nothing and exits 0 when all reviewers or the required verifier exhaust quota; `fail` fails the step.'
     required: false
     default: 'skip'
   pi-version:
@@ -175,10 +173,10 @@ outputs:
     description: '`approve` or `request-changes`, as judged by the fused review.'
     value: ${{ steps.apply.outputs.verdict }}
   event:
-    description: 'Review event actually posted: APPROVE, REQUEST_CHANGES or COMMENT.'
+    description: 'APPROVE, REQUEST_CHANGES or COMMENT; empty when retaining the existing review.'
     value: ${{ steps.apply.outputs.event }}
   review-url:
-    description: 'URL of the posted review.'
+    description: 'URL of the posted or retained review.'
     value: ${{ steps.apply.outputs.review-url }}
   model-used:
     description: 'Formatted model label for the posted review (e.g. gpt-6.2-sol + claude-opus-5-5).'
@@ -187,7 +185,7 @@ outputs:
     description: 'Comma-separated list of reviewer models that succeeded.'
     value: ${{ steps.pi.outputs.models-used }}
   rate-limited:
-    description: '`true` when every reviewer model was in gateway quota cooldown.'
+    description: '`true` when all reviewers or the required verifier exhausted quota.'
     value: ${{ steps.pi.outputs.rate-limited }}
 
 runs:
@@ -258,6 +256,9 @@ runs:
         PI_PR: ${{ inputs.pr-number }}
         PI_EXPECTED_SHA: ${{ inputs.head-sha }}
         PI_EXPECTED_BASE: ${{ inputs.base-ref }}
+        PI_FETCH_CHECKS: 'true'
+        PI_CHECKS_TOKEN: ${{ inputs.repository == github.repository && github.token || '' }}
+        PI_REVIEW_BOT: ${{ steps.read-token.outputs.app-slug && format('{0}[bot]', steps.read-token.outputs.app-slug) || 'github-actions[bot]' }}
         PI_EVENT_PR: ${{ github.event.pull_request.number }}
         PI_EVENT_SHA: ${{ github.event.pull_request.head.sha }}
         PI_EVENT_BASE: ${{ github.event.pull_request.base.ref }}
@@ -301,11 +302,11 @@ runs:
               "$work/in/files.json" > "$work/in/diff.patch"
           fi
           gh api --paginate "repos/${PI_REPO}/pulls/${PI_PR}/reviews?per_page=100" \
-            --jq '.[] | {author: .user.login, author_type: .user.type, author_association, state, submitted_at, commit_id, body}' | jq -s . > "$work/in/reviews.json"
+            --jq '.[] | {id, author: .user.login, author_type: .user.type, author_association, state, submitted_at, commit_id, body}' | jq -s . > "$work/in/reviews.json"
           gh api --paginate "repos/${PI_REPO}/pulls/${PI_PR}/comments?per_page=100" \
             --jq '.[] | {author: .user.login, author_type: .user.type, author_association, path, line, body, created_at}' | jq -s . > "$work/in/review-comments.json"
           if ! (gh api --paginate "repos/${PI_REPO}/issues/${PI_PR}/comments?per_page=100" \
-            --jq '.[] | {author: .user.login, author_type: .user.type, author_association, body, created_at}' | jq -s .) > "$work/in/issue-comments.json" 2>/dev/null; then
+            --jq '.[] | {id, author: .user.login, author_type: .user.type, author_association, body, created_at, updated_at}' | jq -s .) > "$work/in/issue-comments.json" 2>/dev/null; then
             echo '[]' > "$work/in/issue-comments.json"
             echo "::warning title=pi-pr-review-fusion::Could not fetch PR conversation comments; continuing without them."
           fi
@@ -413,6 +414,7 @@ runs:
         GH_TOKEN: ${{ steps.app-token.outputs.token || inputs.github-token }}
         PI_REPO: ${{ inputs.repository }}
         PI_PR: ${{ inputs.pr-number }}
+        PI_CONTEXT_DIR: ${{ steps.gate.outputs.in }}
         PI_RESULT: ${{ steps.pi.outputs.result }}
         PI_GUARDED_SECRETS: |
           ${{ inputs.cliproxyapi-api-key }}

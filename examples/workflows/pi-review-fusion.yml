@@ -4,6 +4,7 @@ name: Pi Code Review (Fusion)
 # read-only sessions, skips synthesis on unanimous clean approvals, and otherwise runs an
 # anonymized skeptical verifier pass before posting one review (and collapsing older ones).
 # Needs the CLIPROXYAPI_API_KEY secret and CLIPROXYAPI_BASE_URL variable.
+# For immediate @pi commands, also install pi-review-commands.yml with matching settings.
 
 on:
   pull_request:
@@ -21,6 +22,7 @@ jobs:
     timeout-minutes: 50
     permissions:
       contents: read
+      checks: read
       pull-requests: write
     concurrency:
       group: pi-review-${{ github.event.pull_request.number }}

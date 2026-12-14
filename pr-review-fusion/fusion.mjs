@@ -17,7 +17,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { env, fail, setOutput, summary, warn } from "../lib/common.mjs";
-import { HISTORY_FILE, approvalNotes, buildBody, parseResult, planReview } from "../pr-review/review.mjs";
+import { HISTORY_FILE } from '../pr-review/review.mjs';
+import { assess } from '../pr-review/lifecycle.mjs';
 import {
   decideFusionOutcome,
   formatModelLabel,
@@ -75,6 +76,10 @@ rmSync(transcriptsDir, { recursive: true, force: true });
 mkdirSync(transcriptsDir, { recursive: true, mode: 0o700 });
 setOutput("transcripts-dir", transcriptsDir);
 
+const history = JSON.parse(readFileSync(path.join(contextDir, HISTORY_FILE), 'utf8'));
+const files = JSON.parse(readFileSync(path.join(contextDir, 'files.json'), 'utf8'));
+const patch = history.since_last_review || 'diff.patch';
+let formatRepairs = 0;
 const pendingTranscripts = [];
 let transcriptsFlushed = false;
 function flushTranscripts() {
@@ -89,17 +94,17 @@ process.on("exit", flushTranscripts);
 /** Build a per-slot context copy with reordered diff.patch when seed > 0. */
 function prepareSlotContext(slotDir, seed) {
   if (seed <= 0) return contextDir;
-  const diffPath = path.join(contextDir, "diff.patch");
+  const diffPath = path.join(contextDir, patch);
   const diffText = existsSync(diffPath) ? readFileSync(diffPath, "utf8") : "";
   const reordered = reorderDiffFiles(diffText, seed);
   if (reordered === diffText) return contextDir;
   const slotIn = path.join(slotDir, "in");
   mkdirSync(slotIn, { recursive: true, mode: 0o700 });
   for (const name of readdirSync(contextDir)) {
-    if (name === "diff.patch") continue;
+    if (name === patch) continue;
     copyFileSync(path.join(contextDir, name), path.join(slotIn, name));
   }
-  writeFileSync(path.join(slotIn, "diff.patch"), reordered, "utf8");
+  writeFileSync(path.join(slotIn, patch), reordered, "utf8");
   return slotIn;
 }
 
@@ -128,7 +133,7 @@ function runSlot({ name, transcriptName, envOverrides }) {
   };
 
   return new Promise((resolve) => {
-    const child = spawn(process.execPath, [RUNNER_PATH], {
+    const child = spawn(process.execPath, [RUNNER_PATH, "--review"], {
       env: childEnv,
       stdio: ["ignore", "pipe", "pipe"],
     });
@@ -142,6 +147,10 @@ function runSlot({ name, transcriptName, envOverrides }) {
     });
     child.on("close", (code) => {
       const outputs = existsSync(outputFile) ? parseGithubOutput(readFileSync(outputFile, "utf8")) : {};
+      if (outputs["format-repair"] === "true") {
+        setOutput("format-repairs", String(++formatRepairs));
+        summary(`Formatting recovery attempted for ${name}.`);
+      }
       if (outputs.transcript && existsSync(outputs.transcript)) {
         pendingTranscripts.push({ src: outputs.transcript, destName: transcriptName });
       }
@@ -182,7 +191,7 @@ const reviewerPromises = modelSlots.map(async ({ model, fallbacks }, index) => {
   mkdirSync(slotDir, { recursive: true, mode: 0o700 });
   const slotContextDir = prepareSlotContext(slotDir, index);
   const prompt =
-    `Review pull request #${prNumber} in ${repo} following the pr-review skill, and end with your ` +
+    `Review pull request #${prNumber} in ${repo} following the pr-review skill in ${history.scope} scope, and end with your ` +
     `verdict message. The prefetched context directory is ${slotContextDir}. Review mode: ${mode}.`;
 
   const res = await runSlot({
@@ -227,10 +236,7 @@ const reviewerPromises = modelSlots.map(async ({ model, fallbacks }, index) => {
   }
 
   try {
-    const parsed = parseResult(res.outputs.result);
-    const plan = planReview(parsed, mode);
-    // Validate that request-changes actually carries a non-empty body.
-    buildBody({ verdict: plan.verdict, report: parsed.report, model: res.outputs["model-used"] || model });
+    const parsed = assess(res.outputs.result, history, files);
     return {
       slot: label,
       requestedModel: model,
@@ -239,8 +245,6 @@ const reviewerPromises = modelSlots.map(async ({ model, fallbacks }, index) => {
       turns: res.outputs.turns || "0",
       result: res.outputs.result,
       verdict: parsed.verdict,
-      // An approval's only postable content is its Notes list; padding alone is a clean approval.
-      report: plan.verdict === "approve" ? approvalNotes(parsed.report) : parsed.report,
       error: "",
     };
   } catch (error) {
@@ -248,6 +252,7 @@ const reviewerPromises = modelSlots.map(async ({ model, fallbacks }, index) => {
       slot: label,
       requestedModel: model,
       status: "failed",
+      invalid: true,
       modelUsed: res.outputs["model-used"] || model,
       turns: res.outputs.turns || "0",
       result: "",
@@ -266,26 +271,13 @@ for (const run of reviewerRuns) {
   } else if (run.status === "failed") {
     warn(TITLE, `Reviewer ${run.slot} (${run.requestedModel}) failed: ${run.error}`);
   } else {
-    const noteFlag = run.verdict === "approve" && run.report ? " (with notes)" : "";
     process.stdout.write(
-      `pi-pr-review-fusion: Reviewer ${run.slot} (${run.modelUsed}) -> ${run.verdict}${noteFlag} in ${run.turns} turn(s).\n`,
+      `pi-pr-review-fusion: Reviewer ${run.slot} (${run.modelUsed}) -> ${run.verdict} in ${run.turns} turn(s).\n`,
     );
   }
 }
 
-function readPastCap() {
-  const historyPath = path.join(contextDir, HISTORY_FILE);
-  if (!existsSync(historyPath)) return false;
-  try {
-    return JSON.parse(readFileSync(historyPath, "utf8")).past_cap === true;
-  } catch (error) {
-    warn(TITLE, `Ignoring unreadable ${HISTORY_FILE}: ${error instanceof Error ? error.message : String(error)}`);
-    return false;
-  }
-}
-
-const pastCap = readPastCap();
-const decision = decideFusionOutcome(reviewerRuns, { pastCap });
+const decision = decideFusionOutcome(reviewerRuns);
 
 function writeFusionSummary(judgeInfo) {
   summary("### Pi fusion review\n");
@@ -294,9 +286,7 @@ function writeFusionSummary(judgeInfo) {
   for (const run of reviewerRuns) {
     const outcome =
       run.status === "ok"
-        ? run.verdict === "approve" && run.report
-          ? "approve (with notes)"
-          : run.verdict
+        ? run.verdict
         : `${run.status}${run.error ? ` (${run.error.slice(0, 120)})` : ""}`;
     summary(`| Reviewer ${run.slot} | \`${stripProviderPrefix(run.modelUsed)}\` | ${outcome} | ${run.turns} |`);
   }
@@ -325,7 +315,7 @@ if (decision.action === "rate-limited") {
 if (decision.action === "fail") {
   writeFusionSummary(null);
   setOutput("rate-limited", "false");
-  fail(TITLE, `All reviewers failed: ${decision.reason}`);
+  fail(TITLE, `Review failed: ${decision.reason}`);
 }
 
 if (decision.action === "passthrough") {
@@ -342,10 +332,10 @@ if (decision.action === "short-circuit-approve") {
   const label = formatModelLabel(decision.runs.map((r) => r.modelUsed));
   writeFusionSummary({
     model: "skipped",
-    outcome: pastCap ? "approval past the round cap (notes dropped)" : "unanimous clean approval",
+    outcome: "unanimous clean approval",
     turns: "0",
   });
-  setOutput("result", "VERDICT: approve");
+  setOutput("result", decision.runs[0].result);
   setOutput("model-used", label);
   setOutput("models-used", decision.runs.map((r) => stripProviderPrefix(r.modelUsed)).join(","));
   setOutput("rate-limited", "false");
@@ -369,7 +359,7 @@ for (const run of surviving) {
 
 const judgePrompt =
   `Synthesize and verify the independent pull request reviews for #${prNumber} in ${repo} following the ` +
-  `pr-review-fusion skill, and end with your final verdict message. The prefetched PR context directory ` +
+  `pr-review-fusion skill in ${history.scope} scope, and end with your final verdict message. The prefetched PR context directory ` +
   `is ${contextDir}. The anonymized candidate reviews directory is ${candidatesDir} ` +
   `(${candidateFiles.join(", ")}). Review mode: ${mode}.`;
 
@@ -390,21 +380,10 @@ const judgeRes = await runSlot({
 });
 
 if (judgeRes.outputs["rate-limited"] === "true") {
-  // Never silently drop a blocking review if the judge is rate-limited.
-  const fallbackRun = surviving.find((r) => r.verdict === "request-changes") ?? surviving[0];
-  warn(
-    TITLE,
-    `Synthesizer (${judgeModel}) hit gateway quota cooldown; falling back to Reviewer ${fallbackRun.slot} (${fallbackRun.modelUsed}).`,
-  );
-  writeFusionSummary({
-    model: judgeRes.outputs["model-used"] || judgeModel,
-    outcome: `rate-limited (fell back to Reviewer ${fallbackRun.slot})`,
-    turns: judgeRes.outputs.turns || "0",
-  });
-  setOutput("result", fallbackRun.result);
-  setOutput("model-used", stripProviderPrefix(fallbackRun.modelUsed));
-  setOutput("models-used", stripProviderPrefix(fallbackRun.modelUsed));
-  setOutput("rate-limited", "false");
+  writeFusionSummary({ model: judgeModel, outcome: 'rate-limited', turns: judgeRes.outputs.turns || '0' });
+  setOutput('rate-limited', 'true');
+  if (onRateLimit !== 'skip') fail(TITLE, 'Verifier quota exhausted.');
+  warn(TITLE, 'Verifier quota exhausted; preserving previous review rather than dropping findings.');
   process.exit(0);
 }
 
@@ -420,9 +399,7 @@ if (judgeRes.code !== 0) {
 
 let judgeParsed;
 try {
-  judgeParsed = parseResult(judgeRes.outputs.result);
-  const judgePlan = planReview(judgeParsed, mode);
-  buildBody({ verdict: judgePlan.verdict, report: judgeParsed.report, model: judgeRes.outputs["model-used"] || judgeModel });
+  judgeParsed = assess(judgeRes.outputs.result, history, files);
 } catch (error) {
   writeFusionSummary({
     model: judgeRes.outputs["model-used"] || judgeModel,
@@ -439,8 +416,7 @@ const modelLabel = formatModelLabel(
 );
 writeFusionSummary({
   model: actualJudgeModel,
-  outcome:
-    judgeParsed.verdict === "approve" && approvalNotes(judgeParsed.report) ? "approve (with notes)" : judgeParsed.verdict,
+  outcome: judgeParsed.verdict,
   turns: judgeRes.outputs.turns || "0",
 });
 setOutput("result", judgeRes.outputs.result);

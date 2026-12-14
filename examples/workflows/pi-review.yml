@@ -4,6 +4,7 @@ name: Pi Code Review
 # (or your App's bot). Older Pi reviews are collapsed. Optional repo guidance:
 # pass `instructions` / `instructions-file`, or add `.github/pi/review.md` on the base branch.
 # Needs the CLIPROXYAPI_API_KEY secret and CLIPROXYAPI_BASE_URL variable.
+# For immediate @pi commands, also install pi-review-commands.yml with matching settings.
 
 on:
   pull_request:
@@ -21,6 +22,7 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
+      checks: read
       pull-requests: write
     concurrency:
       group: pi-review-${{ github.event.pull_request.number }}

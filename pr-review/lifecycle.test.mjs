@@ -1,0 +1,215 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  assess,
+  checkpoint,
+  parseCommand,
+  prepareHistory,
+  priorFindings,
+  publication,
+  scope,
+  updateCheckpoint,
+} from "./lifecycle.mjs";
+import { postWithRecovery } from "./post.mjs";
+
+const bot = "pi[bot]";
+const pr = { base: "main", base_sha: "b".repeat(40), head_sha: "a".repeat(40) };
+const one = {
+  key: "cache",
+  title: "Cache",
+  cause: "New call.",
+  impact: "Old value.",
+  fix: "Clear it.",
+  path: "a b.js",
+  line: 3,
+};
+const two = { ...one, key: "count", title: "Count", line: 5 };
+const files = [{ filename: one.path }];
+const result = (findings = [], fixed = [], step) =>
+  `VERDICT: ${findings.length ? "request-changes" : "approve"}\n${JSON.stringify({
+    findings,
+    fixed: fixed.map((id) => ({
+      id,
+      path: one.path,
+      line: 3,
+      evidence: "The new guard returns before reading the stale entry.",
+    })),
+    step,
+  })}`;
+const review = {
+  id: 7,
+  author: bot,
+  author_type: "Bot",
+  submitted_at: "2026-01-01T01:00:00Z",
+  state: "CHANGES_REQUESTED",
+};
+const comment = {
+  id: 9,
+  author: "owner",
+  author_type: "User",
+  created_at: "2026-01-01T01:00:01Z",
+  updated_at: "2026-01-01T01:00:01Z",
+  body: "@pi dismiss 1 — unrelated to this change",
+};
+const initial = { round: 1, round_cap: 3, next: 1, open: [], dismissed: [] };
+const plan = (history, answer, extra) =>
+  publication({ pr, history, repo: "org/project", files, result: answer, mode: "verdict", ...extra });
+const first = plan(initial, result([one, two]));
+const previous = checkpoint([{ ...review, body: first.body }], bot);
+const history = (prior = previous, comments = [], snapshot = pr) =>
+  prepareHistory(
+    { ...initial },
+    snapshot,
+    prior,
+    priorFindings(prior, comments, () => true),
+    bot
+  );
+
+test("single numbered review, stable numbers after dismissal, one-line clean approval", () => {
+  assert.match(first.visible, /2 issues need attention/);
+  assert.match(first.visible, /a%20b.js#L3/);
+  assert.match(first.visible, /@pi dismiss 1/);
+  const next = history(previous, [comment]);
+  assert.deepEqual(
+    next.open.map((f) => f.id),
+    [2]
+  );
+  assert.equal(next.dismissed[0].by, "owner");
+  const remaining = plan(next, result(next.open));
+  assert.match(remaining.visible, /2\. Count/);
+  assert.doesNotMatch(remaining.visible, /Cache/);
+  assert.equal(remaining.reuse, false);
+  const after = checkpoint([{ ...review, body: remaining.body }], bot);
+  assert.equal(history(after).dismissed[0].comment, 9);
+  assert.throws(() => plan(history(after), result([one], [2])), /dismissed/);
+  assert.equal(plan(history(after), result([], [2])).visible, "✅ No blocking issues.");
+});
+
+test("only unedited, later, authorized human commands against displayed IDs count", () => {
+  assert.equal(parseCommand("@pi dismiss 1"), null);
+  assert.equal(parseCommand("> @pi dismiss all skip"), null);
+  assert.deepEqual(parseCommand("@pi dismiss 1, 2 Already tracked").ids, [1, 2]);
+  for (const change of [
+    { author_type: "Bot" },
+    { updated_at: "later" },
+    { body: "@pi dismiss 1, 3 stale" },
+    { created_at: review.submitted_at, updated_at: review.submitted_at },
+    { body: "@pi dismiss all —" },
+  ]) {
+    assert.equal(history(previous, [{ ...comment, ...change }]).open.length, 2);
+  }
+  assert.equal(priorFindings(previous, [comment], () => false).open.length, 2);
+  assert.equal(history(previous, [{ ...comment, body: "@pi dismiss all Already tracked" }]).open.length, 0);
+  assert.equal(history({ ...previous, event: "DISMISSED" }).open.length, 0);
+});
+
+test("missing, repeated, invented, mismatched and unrelated findings cannot pass validation", () => {
+  for (const answer of [
+    "VERDICT: approve",
+    'VERDICT: approve\n{"fixed":[1,2],"findings":[]}',
+    'VERDICT: approve\n{"fixed":[{"id":1,"path":"a b.js","line":1,"evidence":"fixed"},{"id":2,"path":"a b.js","line":5,"evidence":"fixed"}],"findings":[]}',
+    result([], [1, 1]),
+    result([], [1, 3]),
+    result([one], [1, 2]),
+    result([{ ...one, id: 2 }], [1]),
+    result([{ ...one, path: "other.js", key: "other" }], [1, 2]),
+    result([{ ...one, cause: "" }], [1, 2]),
+    result([], [1, 2]).replace("approve", "request-changes"),
+  ]) {
+    assert.throws(() => assess(answer, history(), files));
+  }
+  const reintroduced = plan(history(), result([{ ...one, key: "new-regression" }], [1, 2]));
+  assert.equal(reintroduced.state.open[0].id, 3);
+});
+
+test("unchanged blockers update only checkpoint; one escalation; a new head needs new approval", () => {
+  const pushed = { ...pr, head_sha: "c".repeat(40) };
+  const second = history(previous, [], pushed);
+  const unchanged = plan(second, result(second.open), { pr: pushed });
+  assert.equal(unchanged.reuse, true);
+  const moved = [{ ...second.open[0], line: 100, title: "Reworded" }, second.open[1]];
+  const shifted = plan(second, result(moved.reverse()), { pr: pushed });
+  assert.equal(shifted.reuse, true);
+  assert.equal(shifted.relocated, true);
+  assert.equal(shifted.state.open[0].line, 100);
+  assert.equal(
+    plan(second, result([{ ...second.open[0], change: "Also occurs when the path is missing." }, second.open[1]]))
+      .reuse,
+    false
+  );
+  const updated = updateCheckpoint(first.body, unchanged.metadata);
+  const stored = checkpoint([{ ...review, body: updated }], bot);
+  assert.equal(stored.head, pushed.head_sha);
+  assert.equal(stored.round, 2);
+  assert.equal(history(stored, [], pushed).round, 2);
+  const later = { ...second, past_cap: true, round: 4 };
+  const escalation = plan(later, result(later.open, [], "Rethink the cache."));
+  assert.equal(escalation.reuse, false);
+  const after = checkpoint([{ ...review, body: escalation.body }], bot);
+  assert.equal(plan(history(after), result(after.open, [], "Rephrased.")).reuse, true);
+  const approved = checkpoint([{ ...review, state: "APPROVED", body: plan(initial, result()).body }], bot);
+  assert.equal(plan(history(approved), result(), { pr: pushed }).reuse, false);
+});
+
+test("partial reviews and other identities never become checkpoints; changed target forces full scope", () => {
+  const partial = plan(initial, result(), { partial: true });
+  assert.equal(partial.event, "COMMENT");
+  assert.equal(checkpoint([{ ...review, body: partial.body }], bot), null);
+  const interrupted = checkpoint(
+    [
+      { ...review, body: first.body },
+      { ...review, id: 8, body: partial.body },
+    ],
+    bot
+  );
+  assert.equal(interrupted.head, pr.head_sha);
+  assert.equal(plan(history(interrupted), result(interrupted.open)).reuse, false);
+  assert.equal(history(interrupted, [comment]).open.length, 2);
+  assert.equal(checkpoint([{ ...review, body: first.body, author: "someone[bot]" }], bot), null);
+  const target = { ...pr, head_sha: "d".repeat(40), base: "other" };
+  assert.equal(history(previous, [], target).last_reviewed_sha, null);
+  assert.equal(scope(history()), "full");
+  assert.equal(scope({ since_last_review: "diff", past_cap: true }), "verification");
+  assert.equal(scope({ since_last_review: "diff" }), "incremental");
+});
+
+test("ambiguous write is recovered by exact head, identity, event and body; permanent errors never retry", async () => {
+  let calls = 0;
+  const landed = { ...review, body: first.body, commit_id: pr.head_sha };
+  const args = {
+    bot,
+    headSha: pr.head_sha,
+    event: first.event,
+    body: first.body,
+    wait: async () => {},
+    checkSnapshot: () => {},
+    list: () => [landed],
+    post: () => {
+      calls++;
+      throw Error("unexpected end of JSON input");
+    },
+  };
+  assert.equal(await postWithRecovery(args), landed);
+  assert.equal(calls, 1);
+  await assert.rejects(postWithRecovery({ ...args, list: () => [{ ...landed, commit_id: "other" }] }), /unexpected/);
+  assert.equal(calls, 4);
+  await assert.rejects(
+    postWithRecovery({
+      ...args,
+      post: () => {
+        throw Error("HTTP 403");
+      },
+    }),
+    /403/
+  );
+  await assert.rejects(
+    postWithRecovery({
+      ...args,
+      list: () => [],
+      checkSnapshot: () => {
+        throw Error("stale");
+      },
+    }),
+    /stale/
+  );
+});

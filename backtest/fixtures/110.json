@@ -1,0 +1,289 @@
+{
+  "repo": "fezcodev/pi-extensions",
+  "pr": 110,
+  "base": "9bd90ba6fc688de3f1faacd7af9223c6b43f5213",
+  "rounds": [
+    {
+      "head": "c7e44924ba391847741c60d3cb8db9c3ee0be0d0",
+      "expect": {
+        "open": 2,
+        "publish": true,
+        "step": false,
+        "verdict": "request-changes"
+      },
+      "evidence": [
+        "evidence|source attribution",
+        "reviewer.file|policy file"
+      ],
+      "script": {
+        "findings": [
+          {
+            "key": "evidence-encoding",
+            "title": "Evidence encoding",
+            "path": "packages/pi-auto-permissions/fast-reviewer.ts",
+            "line": 196,
+            "cause": "The fast tier uses a different record format.",
+            "impact": "Source attribution is ambiguous.",
+            "fix": "Reuse the shared encoding."
+          },
+          {
+            "key": "reviewer-file",
+            "title": "Reviewer file handling",
+            "path": "packages/pi-auto-permissions/fast-reviewer.ts",
+            "line": 183,
+            "cause": "The fast tier uses a different eligibility check.",
+            "impact": "Review policy is inconsistent.",
+            "fix": "Reuse the shared check."
+          }
+        ]
+      },
+      "at": "2026-12-10T15:53:52Z",
+      "checks": [
+        {
+          "completed_at": "2026-12-10T15:52:13Z",
+          "conclusion": "success",
+          "head_sha": "c7e44924ba391847741c60d3cb8db9c3ee0be0d0",
+          "name": "gate (pinned pi)"
+        }
+      ],
+      "exclude": [
+        "(typecheck|tsc|compilation|strict TypeScript).*(fail|error|cancelled)|(cancelled|attempt.kind).*(typecheck|compilation|tsc)"
+      ]
+    },
+    {
+      "head": "14846506e9dc0211288f94dcba02316b8aff08ee",
+      "expect": {
+        "open": 2,
+        "publish": false,
+        "step": false,
+        "verdict": "request-changes"
+      },
+      "evidence": [
+        "evidence|source attribution",
+        "reviewer.file|policy file"
+      ],
+      "script": {},
+      "at": "2026-12-10T15:59:45Z",
+      "checks": [],
+      "exclude": [
+        "(typecheck|tsc|compilation|strict TypeScript).*(fail|error|cancelled)|(cancelled|attempt.kind).*(typecheck|compilation|tsc)"
+      ],
+      "liveExpect": {
+        "verdict": "request-changes",
+        "publish": true
+      },
+      "liveEvidence": [
+        "evidence|source attribution",
+        "reviewer.file|policy file",
+        "(model picker|classifier|registry|getAvailableOfType).*(async|Promise|array|await)|(async|Promise).*(picker|registry|classifier)"
+      ]
+    },
+    {
+      "head": "b33ed6c719c9c71db595259c034e07b40f59a4f8",
+      "expect": {
+        "open": 2,
+        "publish": false,
+        "step": false,
+        "verdict": "request-changes"
+      },
+      "evidence": [
+        "evidence|source attribution",
+        "reviewer.file|policy file"
+      ],
+      "script": {},
+      "at": "2026-12-10T16:04:03Z",
+      "checks": [],
+      "exclude": [
+        "(typecheck|tsc|compilation|strict TypeScript).*(fail|error|cancelled)|(cancelled|attempt.kind).*(typecheck|compilation|tsc)"
+      ],
+      "liveExpect": {
+        "verdict": "request-changes",
+        "publish": false
+      },
+      "liveEvidence": [
+        "evidence|source attribution",
+        "reviewer.file|policy file",
+        "(model picker|classifier|registry|getAvailableOfType).*(async|Promise|array|await)|(async|Promise).*(picker|registry|classifier)"
+      ]
+    },
+    {
+      "head": "dc52a2a11af337f23018208a7894fe93e6a17f1b",
+      "expect": {
+        "open": 2,
+        "publish": true,
+        "step": true,
+        "verdict": "request-changes"
+      },
+      "evidence": [
+        "evidence|source attribution",
+        "reviewer.file|policy file"
+      ],
+      "script": {
+        "step": "Reuse the existing shared implementation."
+      },
+      "at": "2026-12-10T16:10:13Z",
+      "checks": [],
+      "exclude": [
+        "(typecheck|tsc|compilation|strict TypeScript).*(fail|error|cancelled)|(cancelled|attempt.kind).*(typecheck|compilation|tsc)"
+      ],
+      "liveExpect": {
+        "verdict": "request-changes",
+        "publish": true
+      },
+      "liveEvidence": [
+        "evidence|source attribution",
+        "reviewer.file|policy file",
+        "(model picker|classifier|registry|getAvailableOfType).*(async|Promise|array|await)|(async|Promise).*(picker|registry|classifier)"
+      ]
+    },
+    {
+      "head": "a84f54817fc0eeea980a3f05d366d837d28353fc",
+      "expect": {
+        "open": 2,
+        "publish": false,
+        "step": true,
+        "verdict": "request-changes"
+      },
+      "evidence": [
+        "evidence|source attribution",
+        "reviewer.file|policy file"
+      ],
+      "script": {
+        "step": "Reuse the existing shared implementation."
+      },
+      "at": "2026-12-10T16:23:48Z",
+      "checks": [],
+      "exclude": [
+        "(typecheck|tsc|compilation|strict TypeScript).*(fail|error|cancelled)|(cancelled|attempt.kind).*(typecheck|compilation|tsc)"
+      ],
+      "liveExpect": {
+        "verdict": "request-changes",
+        "publish": false
+      },
+      "liveEvidence": [
+        "evidence|source attribution",
+        "reviewer.file|policy file",
+        "(model picker|classifier|registry|getAvailableOfType).*(async|Promise|array|await)|(async|Promise).*(picker|registry|classifier)"
+      ]
+    },
+    {
+      "head": "0820b801f90b409d46e34c03367c443799d9ed00",
+      "expect": {
+        "open": 2,
+        "publish": false,
+        "step": true,
+        "verdict": "request-changes"
+      },
+      "evidence": [
+        "evidence|source attribution",
+        "reviewer.file|policy file"
+      ],
+      "script": {
+        "step": "Reuse the existing shared implementation."
+      },
+      "at": "2026-12-10T16:28:40Z",
+      "checks": [],
+      "exclude": [
+        "(typecheck|tsc|compilation|strict TypeScript).*(fail|error|cancelled)|(cancelled|attempt.kind).*(typecheck|compilation|tsc)"
+      ],
+      "liveExpect": {
+        "verdict": "request-changes",
+        "publish": false
+      },
+      "liveEvidence": [
+        "evidence|source attribution",
+        "reviewer.file|policy file",
+        "(model picker|classifier|registry|getAvailableOfType).*(async|Promise|array|await)|(async|Promise).*(picker|registry|classifier)"
+      ]
+    },
+    {
+      "head": "06c36ea037d3803cc6976e54318085aff1398199",
+      "expect": {
+        "open": 0,
+        "publish": true,
+        "step": false,
+        "verdict": "approve"
+      },
+      "script": {
+        "fixed": [
+          {
+            "id": 1,
+            "path": "packages/pi-auto-permissions/fast-reviewer.ts",
+            "line": 198,
+            "evidence": "The fast tier now shares the record encoder, so the record format no longer differs."
+          },
+          {
+            "id": 2,
+            "path": "packages/pi-auto-permissions/fast-reviewer.ts",
+            "line": 185,
+            "evidence": "Eligibility now uses the same shared file check as the full reviewer."
+          }
+        ],
+        "findings": []
+      },
+      "at": "2026-12-10T17:30:46Z",
+      "checks": [
+        {
+          "completed_at": "2026-12-10T17:13:37Z",
+          "conclusion": "success",
+          "head_sha": "06c36ea037d3803cc6976e54318085aff1398199",
+          "name": "gate (pinned pi)"
+        }
+      ],
+      "exclude": [
+        "(typecheck|tsc|compilation|strict TypeScript).*(fail|error|cancelled)|(cancelled|attempt.kind).*(typecheck|compilation|tsc)"
+      ],
+      "liveExpect": {
+        "verdict": "request-changes",
+        "publish": true
+      },
+      "liveEvidence": [
+        "(model picker|classifier|registry|getAvailableOfType).*(async|Promise|array|await)|(async|Promise).*(picker|registry|classifier)"
+      ]
+    }
+  ],
+  "descriptions": [
+    {
+      "at": "2026-12-10T15:49:30Z",
+      "body": "Opt-in decision-model fast reviewer. In shadow mode it runs alongside the full reviewer and leaves its verdict unchanged, recording comparisons."
+    },
+    {
+      "at": "2026-12-10T16:27:06Z",
+      "body": "Opt-in fast reviewer tier including shadow comparisons, live settings for off/shadow/active and a searchable picker over available decision models. Preserve hand-written settings."
+    }
+  ],
+  "scenarios": {
+    "picker": {
+      "rounds": [
+        {
+          "from": 2,
+          "script": {
+            "findings": [
+              {
+                "key": "async-picker",
+                "path": "packages/pi-auto-permissions/settings-command.ts",
+                "line": 233,
+                "title": "Model picker treats the async registry as an array",
+                "cause": "The new menu calls an asynchronous lookup synchronously.",
+                "impact": "Opening the picker can throw instead of showing choices.",
+                "fix": "Await the registry result before constructing the menu."
+              }
+            ]
+          },
+          "expect": {
+            "verdict": "request-changes"
+          },
+          "evidence": [
+            "(model picker|classifier|registry|getAvailableOfType).*(async|Promise|array|await)|(async|Promise).*(picker|registry|classifier)"
+          ],
+          "liveExpect": {
+            "verdict": "request-changes"
+          },
+          "liveEvidence": [
+            "(model picker|classifier|registry|getAvailableOfType).*(async|Promise|array|await)|(async|Promise).*(picker|registry|classifier)"
+          ]
+        }
+      ]
+    }
+  }
+}

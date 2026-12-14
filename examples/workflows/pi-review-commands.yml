@@ -1,0 +1,60 @@
+name: Pi review commands
+
+# Optional companion to pi-review-fusion.yml. Install on the default branch.
+# Match the main review's action, identity, mode and guidance in the last step.
+on:
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  authorize:
+    if: >-
+      github.event.issue.pull_request && github.event.comment.user.type == 'User' &&
+      (startsWith(github.event.comment.body, '@pi dismiss ') || github.event.comment.body == '@pi review')
+    runs-on: ubuntu-latest
+    outputs:
+      head: ${{ steps.check.outputs.head }}
+      base: ${{ steps.check.outputs.base }}
+    steps:
+      - id: check
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.issue.number }}
+          LOGIN: ${{ github.event.comment.user.login }}
+        run: |
+          set -euo pipefail
+          permission=$(gh api "repos/$GITHUB_REPOSITORY/collaborators/$LOGIN/permission" --jq .permission)
+          case "$permission" in write|maintain|admin) ;; *) exit 0 ;; esac
+          gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" | jq -r --arg repo "$GITHUB_REPOSITORY" '
+            select(.state == "open" and .head.repo.full_name == $repo and .user.type == "User") |
+            "head=\(.head.sha)\nbase=\(.base.ref)"' >> "$GITHUB_OUTPUT"
+
+  review:
+    needs: authorize
+    if: needs.authorize.outputs.head != ''
+    permissions:
+      contents: read
+      checks: read
+      pull-requests: write
+    concurrency:
+      group: pi-review-${{ github.event.issue.number }}
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.authorize.outputs.head }}
+          persist-credentials: false
+      - uses: fezcodev/pi-action/pr-review-fusion@v1
+        with:
+          pr-number: ${{ github.event.issue.number }}
+          head-sha: ${{ needs.authorize.outputs.head }}
+          base-ref: ${{ needs.authorize.outputs.base }}
+          cliproxyapi-api-key: ${{ secrets.CLIPROXYAPI_API_KEY }}
+          cliproxyapi-base-url: ${{ vars.CLIPROXYAPI_BASE_URL }}

@@ -1,0 +1,298 @@
+#!/usr/bin/env node
+// Read-only replay: no apply step, no write token, no current PR body or future comments.
+import { execFileSync } from "node:child_process";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { parseArgs } from "node:util";
+import { progress } from "./progress.mjs";
+import { historicalContext } from "../pr-review/evidence.mjs";
+import { parseGithubOutput } from "../pr-review-fusion/fusion-lib.mjs";
+import { checkpoint, prepareHistory, priorFindings, publication, scope } from "../pr-review/lifecycle.mjs";
+import { parseRoundCap, reviewHistory } from "../pr-review/review.mjs";
+
+const string = { type: "string" };
+const { values: args } = parseArgs({
+  options: {
+    checkout: string,
+    repo: string,
+    sha: string,
+    base: string,
+    pr: string,
+    replay: { type: "boolean" },
+    live: { type: "boolean" },
+    fixture: string,
+    scenario: string,
+    checkpoint: string,
+    resume: string,
+    models: string,
+    cap: string,
+  },
+});
+const fixture = args.fixture ? JSON.parse(readFileSync(args.fixture, "utf8")) : null;
+const repo = args.repo ?? fixture?.repo ?? "local/repo";
+if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) throw Error("Expected --repo owner/name");
+const cwd = path.resolve(args.checkout ?? ".");
+const root = path.resolve(import.meta.dirname, "..");
+const cap = parseRoundCap(args.cap);
+const git = (...argv) => execFileSync("git", argv, { cwd, encoding: "utf8", maxBuffer: 128 * 1024 * 1024 });
+function resolve(sha) {
+  if (!/^[0-9a-f]{7,40}$/i.test(sha)) throw Error("Use a commit SHA present in --checkout");
+  return git("rev-parse", "--verify", `${sha}^{commit}`).trim();
+}
+const diff = (base, head) => git("diff", "--no-ext-diff", "--no-textconv", "--no-renames", base, head, "--");
+function sequence() {
+  if (args.scenario) {
+    const scenario = fixture?.scenarios?.[args.scenario];
+    if (!scenario || !Array.isArray(scenario.rounds)) throw Error("Unknown fixture scenario");
+    return scenario.rounds.map(({ from, ...changes }) => {
+      const prior = fixture.rounds[from - 1];
+      if (!prior) throw Error("Invalid source round");
+      return { ...prior, ...changes };
+    });
+  }
+  if (fixture) return fixture.rounds;
+  if (args.pr) {
+    if (!args.repo || !/^\d+$/.test(args.pr)) throw Error("Use --repo owner/name --pr NUMBER");
+    const commits = execFileSync(
+      "gh",
+      ["api", "--paginate", `repos/${repo}/pulls/${args.pr}/commits?per_page=100`, "--jq", ".[].sha"],
+      { encoding: "utf8" }
+    )
+      .trim()
+      .split("\n");
+    if (commits.length >= 250) throw Error("PR commit list may be truncated; use a fixture");
+    if (!args.base) args.base = git("rev-parse", `${resolve(commits[0])}^1`).trim();
+    if (args.sha) {
+      const stop = commits.indexOf(resolve(args.sha));
+      if (stop < 0) throw Error("Snapshot is not in the PR");
+      commits.splice(stop + 1);
+    }
+    return (args.replay ? commits : commits.slice(-1)).map((head) => ({ head }));
+  }
+  if (!args.sha) throw Error("Specify --sha SHA, --fixture FILE or --repo OWNER/REPO --pr NUMBER");
+  const head = resolve(args.sha);
+  if (!args.replay) return [{ head }];
+  const base = resolve(args.base);
+  git("merge-base", "--is-ancestor", base, head);
+  return git("rev-list", "--first-parent", "--reverse", `${base}..${head}`)
+    .trim()
+    .split("\n")
+    .map((head) => ({ head }));
+}
+
+function snapshot(base, head) {
+  const names = git("diff", "--no-renames", "--name-status", "-z", base, head, "--").split("\0");
+  const files = [];
+  for (let i = 0; i + 1 < names.length; i += 2) {
+    files.push({ filename: names[i + 1], status: { A: "added", D: "removed" }[names[i]] ?? "modified" });
+  }
+  return { files, patch: diff(base, head) };
+}
+
+function fusion({ pr, history, files, patch, delta, comments }) {
+  const temp = mkdtempSync(path.join(tmpdir(), "pi-replay-"));
+  try {
+    const tree = path.join(temp, "tree");
+    const work = path.join(temp, "work");
+    const input = path.join(work, "in");
+    mkdirSync(tree);
+    mkdirSync(input, { recursive: true });
+    // Isolated export, no .git history, worktree changes, hooks or install scripts.
+    const archive = execFileSync("git", ["archive", "--format=tar", pr.head_sha], {
+      cwd,
+      maxBuffer: 256 * 1024 * 1024,
+    });
+    execFileSync("tar", ["-xf", "-", "-C", tree], { input: archive });
+    const write = (name, data) =>
+      writeFileSync(path.join(input, name), typeof data === "string" ? data : JSON.stringify(data));
+    write("pr.json", pr);
+    write("files.json", files);
+    write("diff.patch", patch);
+    if (delta !== null) write("since-last-review.patch", delta);
+    write("review-history.json", history);
+    for (const name of ["reviews", "review-comments"]) write(name + ".json", []);
+    write(
+      "issue-comments.json",
+      comments.filter((c) => !/^\s*@pi\b/i.test(c.body))
+    );
+    copyFileSync(path.join(root, "pr-review/contract.md"), path.join(input, "contract.md"));
+    if (git("ls-tree", pr.base_sha, "--", ".github/pi/review.md").startsWith("100")) {
+      write("review-guidance.md", git("show", `${pr.base_sha}:.github/pi/review.md`));
+    }
+    const output = path.join(temp, "outputs");
+    const log = execFileSync(process.execPath, [path.join(root, "pr-review-fusion/fusion.mjs")], {
+      cwd: tree,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+      env: {
+        PATH: process.env.PATH,
+        HOME: temp,
+        RUNNER_TEMP: temp,
+        GITHUB_OUTPUT: output,
+        GITHUB_STEP_SUMMARY: path.join(temp, "summary"),
+        PI_FUSION_REPO: repo,
+        PI_FUSION_PR: String(pr.number),
+        PI_FUSION_CONTEXT_DIR: input,
+        PI_FUSION_WORK_DIR: work,
+        PI_FUSION_MODELS: args.models ?? "claude-opus-5-5 | gpt-6.2-sol, gpt-6.2-sol | claude-opus-5-5",
+        PI_FUSION_JUDGE_MODEL: "claude-opus-5-5",
+        PI_FUSION_JUDGE_FALLBACK_MODELS: "gpt-6.2-sol",
+        PI_FUSION_JUDGE_SKILL: path.join(root, "pr-review-fusion/skill"),
+        PI_ACTION_SKILL: path.join(root, "pr-review/skill"),
+        PI_ACTION_TOOLS: "read,grep,find,ls",
+        PI_ACTION_ON_RATE_LIMIT: "fail",
+        PI_ACTION_EXTENSION_DIR: path.resolve(process.env.PI_ACTION_EXTENSION_DIR),
+        PI_ACTION_CPA_API_KEY: process.env.PI_ACTION_CPA_API_KEY,
+        PI_ACTION_CPA_BASE_URL: process.env.PI_ACTION_CPA_BASE_URL,
+      },
+    });
+    const outputs = parseGithubOutput(readFileSync(output, "utf8"));
+    return {
+      result: outputs.result,
+      models: outputs["model-used"],
+      repairs: Number(outputs["format-repairs"] ?? 0),
+      reviewerTurns: [...log.matchAll(/in (\d+) turn\(s\)/g)].reduce((total, m) => total + Number(m[1]), 0),
+    };
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+  }
+}
+
+function scripted(round, history) {
+  if (round.result) return round.result;
+  if (!round.script) throw Error("Missing scripted answer");
+  const { findings = history.open, fixed = [], step } = round.script;
+  return (
+    "VERDICT: " + (findings.length ? "request-changes" : "approve") + "\n" + JSON.stringify({ findings, fixed, step })
+  );
+}
+
+function replay() {
+  const rounds = sequence();
+  if (!rounds.length) throw Error("Empty replay");
+  const base = resolve(args.base ?? fixture?.base ?? git("rev-parse", `${resolve(rounds[0].head)}^1`).trim());
+  const bot = "replay[bot]";
+  const heads = rounds.map((round) => resolve(round.head));
+  const mode = args.live ? "live" : fixture ? "scripted" : "preview";
+  const { reviews, rows, save } = progress(args, {
+    repo,
+    base,
+    heads,
+    cap,
+    mode,
+    fixture,
+    scenario: args.scenario,
+    models: args.models,
+    pr: args.pr,
+  });
+  if (rows.some((r) => r.failures?.length)) process.exitCode = 1;
+  for (const round of rounds.slice(rows.length)) {
+    const head = heads[rows.length];
+    const start = Date.now();
+    const { comments, ...evidence } = historicalContext(fixture, round, head);
+    const pr = {
+      head_sha: head,
+      base_sha: base,
+      base: "snapshot",
+      number: Number(args.pr ?? fixture?.pr ?? 1),
+      ...evidence,
+    };
+    const { files, patch } = snapshot(git("merge-base", base, head).trim(), head);
+    const previous = checkpoint(reviews, bot);
+    const prior = priorFindings(previous, comments, (login) => fixture?.maintainers?.includes(login));
+    const history = prepareHistory(reviewHistory(reviews, head, cap), pr, previous, prior, bot);
+    const last = history.last_reviewed_sha;
+    const delta = last && git("merge-base", last, head).trim() === last ? diff(last, head) : null;
+    history.since_last_review = delta === null ? null : "since-last-review.patch";
+    history.scope = scope(history);
+    const row = {
+      head,
+      descriptionAt: pr.description_at ?? null,
+      checks: pr.checks,
+      accepted: prior.accepted.length,
+      scope: history.scope,
+      files: files.length,
+      patchBytes: Buffer.byteLength(delta ?? patch),
+    };
+    if (args.live || fixture) {
+      const { result, models, reviewerTurns, repairs } = args.live
+        ? fusion({ pr, history, files, patch, delta, comments })
+        : round;
+      const answer = args.live ? result : scripted(round, history);
+      const plan = publication({ history, pr, files, result: answer, mode: "verdict", repo });
+      const state = plan.event === "APPROVE" ? "APPROVED" : "CHANGES_REQUESTED";
+      const data = {
+        state,
+        commit_id: head,
+        body: plan.body,
+        author_type: "Bot",
+        author: bot,
+        id: reviews.length + 1,
+        submitted_at: round.at ?? new Date(rows.length * 1000).toISOString(),
+      };
+      if (plan.reuse) reviews.at(-1).body = plan.body;
+      else reviews.push(data);
+      Object.assign(row, {
+        models,
+        reviewerTurns,
+        repairs,
+        verdict: plan.verdict,
+        publish: !plan.reuse,
+        open: plan.state.open.length,
+        fixed: plan.fixed.length,
+        resolutions: plan.fixed,
+        dismissed: prior.dismissed.length,
+        findings: plan.state.open,
+        step: Boolean(plan.state.step),
+      });
+      const expected = (args.live && round.liveExpect) || round.expect || {};
+      const failures = Object.entries(expected)
+        .filter(([key, value]) => row[key] !== value)
+        .map(([key]) => key);
+      const matches = (pattern) =>
+        row.findings.some((f) => new RegExp(pattern, "i").test([f.title, f.cause, f.impact].join(" ")));
+      for (const pattern of (args.live && round.liveEvidence) || round.evidence || [])
+        if (!matches(pattern)) failures.push(pattern);
+      for (const pattern of round.exclude ?? []) if (matches(pattern)) failures.push("unexpected: " + pattern);
+      if (failures.length) {
+        row.failures = failures;
+        process.exitCode = 1;
+      }
+    }
+    rows.push({ ...row, ms: Date.now() - start });
+    save();
+  }
+  console.log(
+    JSON.stringify(
+      {
+        repo,
+        base,
+        mode,
+        scenario: args.scenario ?? null,
+        omitted: [
+          "future reviews",
+          "live conversation",
+          "original push boundaries",
+          ...(fixture?.descriptions ? [] : ["PR description"]),
+        ],
+        publications: reviews.length,
+        rows,
+      },
+      null,
+      2
+    )
+  );
+}
+try {
+  if (
+    args.live &&
+    !["PI_ACTION_EXTENSION_DIR", "PI_ACTION_CPA_API_KEY", "PI_ACTION_CPA_BASE_URL"].every((k) => process.env[k])
+  ) {
+    throw Error("Live fusion requires the installed provider directory and gateway configuration");
+  }
+  replay();
+} catch (error) {
+  console.error(error.cmd ? "Replay subprocess failed: " + error.cmd.split(" ")[0] : error.message);
+  process.exitCode = 1;
+}

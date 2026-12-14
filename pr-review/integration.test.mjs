@@ -1,0 +1,245 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs";
+import path from "node:path";
+import { tmpdir } from "node:os";
+
+const answer = (findings, fixed = []) =>
+  `VERDICT: ${findings.length ? "request-changes" : "approve"}\n${JSON.stringify({
+    findings,
+    fixed: fixed.map((id) => ({
+      id,
+      path: "x.js",
+      line: 1,
+      evidence: "The corrected count now excludes empty entries.",
+    })),
+  })}`;
+const bug = {
+  key: "count",
+  path: "x.js",
+  title: "Counting",
+  line: 1,
+  cause: "Wrong input.",
+  impact: "Incorrect total.",
+  fix: "Check it.",
+};
+
+test("prefetch → apply: same finding updates existing checkpoint, authorized dismissal clears it, old block collapses", (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), "pi-gh-test-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const save = (name, data) => writeFileSync(path.join(dir, name), JSON.stringify(data));
+  const read = (name) => JSON.parse(readFileSync(path.join(dir, name), "utf8"));
+  save("files.json", [{ filename: "x.js" }]);
+  save("db.json", []);
+  writeFileSync(
+    path.join(dir, "gh"),
+    `#!${process.execPath}
+const fs = require('node:fs');
+const read = name => JSON.parse(fs.readFileSync(name));
+const args = process.argv.slice(2);
+const data = read('db.json');
+const pr = read('pr.json');
+const send = v => console.log(JSON.stringify(v));
+if (args[1] === 'graphql') {
+  if (args.some(a => a.includes('minimizeComment'))) fs.writeFileSync('collapsed','yes');
+  else send({data:{repository:{pullRequest:{headRefOid:pr.head_sha, baseRefName:'main',reviews:{nodes:data.map(r => ({...r,id:r.node_id,databaseId:r.id,viewerDidAuthor:true,submittedAt:r.submitted_at,isMinimized:false}))}}}}});
+} else if (args.includes('--paginate')) data.forEach(send);
+else if (args[1].includes('/check-runs')) send([{name:'Test',conclusion:'success',completed_at:'2026-01-01T00:00:01Z',head_sha:pr.head_sha}]);
+else if (args[1].includes('/compare/')) console.log(args.includes('--jq') ? 'ahead' : 'delta');
+else if (args[2] === 'GET' && args[3].endsWith('permission')) send({permission:'write'});
+else if (args[2] === 'GET') send({state:'open',head:{sha:pr.head_sha},base:{ref:pr.base,sha:pr.base_sha}});
+else {
+  const input = JSON.parse(fs.readFileSync(0,'utf8'));
+  if (args[2] === 'PUT') data.at(-1).body = input.body;
+  else if (args[2] === 'POST') data.push({...input,id:data.length+1,node_id:'node'+data.length,
+    user:{type:'Bot',login:'pi[bot]'},state:input.event==='APPROVE'?'APPROVED':'CHANGES_REQUESTED',
+    submitted_at:'2026-01-01T01:00:0'+data.length+'Z'});
+  else process.exit(1);
+  fs.writeFileSync('db.json',JSON.stringify(data));
+  send(data.at(-1));
+}
+`,
+    { mode: 0o755 }
+  );
+  function run(head, result, comments = [], dry = false) {
+    save("pr.json", { head_sha: head, base: "main", base_sha: "b".repeat(40) });
+    save(
+      "reviews.json",
+      read("db.json").map((r) => ({ ...r, author: r.user.login, author_type: r.user.type }))
+    );
+    save("issue-comments.json", comments);
+    const env = {
+      PATH: dir + path.delimiter + process.env.PATH,
+      PI_REVIEW_BOT: "pi[bot]",
+      PI_FETCH_CHECKS: "true",
+      PI_REPO: "org/repo",
+      PI_CONTEXT_DIR: dir,
+      PI_PR: "10",
+      PI_HEAD_SHA: head,
+      PI_BASE_REF: "main",
+      PI_RESULT: result,
+      PI_DRY_RUN: String(dry),
+    };
+    for (const file of ["fetch-history.mjs", "apply.mjs"])
+      execFileSync(process.execPath, [path.join(import.meta.dirname, file)], { cwd: dir, env });
+    return read("db.json");
+  }
+  const a = "a".repeat(40),
+    b = "c".repeat(40);
+  assert.equal(run(a, answer([bug]), [], true).length, 0);
+  const first = run(a, answer([bug]));
+  assert.equal(first[0].state, "CHANGES_REQUESTED");
+  assert.equal(read("pr.json").checks[0].name, "Test");
+  const second = run(b, answer([{ ...bug, id: 1, line: 4 }]));
+  assert.match(second[0].body, /x.js#L4/);
+  assert.equal(read("review-history.json").scope, "incremental");
+  assert.equal(second.length, 1);
+  assert.notEqual(first[0].body, second[0].body);
+  const date = "2026-01-01T01:01:00Z";
+  const end = run(b, answer([]), [
+    { author: "h", author_type: "User", id: 1, body: "@pi dismiss 1 intentional", created_at: date, updated_at: date },
+  ]);
+  assert.equal(end.length, 2);
+  assert.equal(end[1].state, "APPROVED");
+  assert.equal(read("review-history.json").dismissed.length, 1);
+  assert.equal(readFileSync(path.join(dir, "collapsed"), "utf8"), "yes");
+});
+
+test("offline replay uses git objects, not uncommitted changes, and reports expectation failures", (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), "pi-replay-test-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const git = (...args) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+  git("init", "-q");
+  const add = (value) => {
+    writeFileSync(path.join(cwd, "x.js"), value);
+    git("add", "x.js");
+    git(
+      "-c",
+      "user.name=Test",
+      "-c",
+      "user.email=test@example.org",
+      "-c",
+      "commit.gpgsign=false",
+      "commit",
+      "-qm",
+      "snapshot"
+    );
+    return git("rev-parse", "HEAD");
+  };
+  const base = add("0");
+  const head = add("1");
+  const last = add("2");
+  writeFileSync(path.join(cwd, "x.js"), "uncommitted");
+  const fixture = {
+    base,
+    rounds: [
+      { head, result: answer([bug]) },
+      { head: last, result: answer([], [1]), expect: { open: 0 } },
+    ],
+  };
+  const replay = () => {
+    writeFileSync(path.join(cwd, "test.json"), JSON.stringify(fixture));
+    return JSON.parse(
+      execFileSync(
+        process.execPath,
+        [path.resolve(import.meta.dirname, "../backtest/cli.mjs"), "--fixture", "test.json"],
+        { cwd, encoding: "utf8" }
+      )
+    );
+  };
+  const report = replay();
+  assert.deepEqual(
+    report.rows.map((r) => r.scope),
+    ["full", "incremental"]
+  );
+  assert.equal(report.rows[1].fixed, 1);
+  fixture.rounds[1].expect.open = 5;
+  assert.throws(replay, (e) => e.status === 1 && JSON.parse(e.stdout).rows[1].failures[0] === "open");
+  assert.equal(readFileSync(path.join(cwd, "x.js"), "utf8"), "uncommitted");
+
+  // Exercise the actual CLI + fusion processes, but replace only the model boundary.
+  const root = path.join(cwd, "engine");
+  for (const file of [
+    "backtest/cli.mjs",
+    "backtest/progress.mjs",
+    "pr-review/evidence.mjs",
+    "pr-review/skill/SKILL.md",
+    "pr-review-fusion/skill/SKILL.md",
+    "pr-review-fusion/fusion.mjs",
+    "pr-review-fusion/fusion-lib.mjs",
+    "lib/common.mjs",
+    "pr-review/format.mjs",
+    "pr-review/lifecycle.mjs",
+    "pr-review/review.mjs",
+    "pr-review/contract.md",
+  ]) {
+    mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+    copyFileSync(path.resolve(import.meta.dirname, "..", file), path.join(root, file));
+  }
+  writeFileSync(
+    path.join(root, "runner.mjs"),
+    [
+      "import { readFileSync, existsSync, appendFileSync } from 'node:fs';",
+      "import { setOutput } from './lib/common.mjs';",
+      "const dir = process.env.PI_FUSION_CONTEXT_DIR;",
+      "const h = JSON.parse(readFileSync(dir + '/review-history.json'));",
+      "if (process.argv[2] !== '--review') process.exit(1);",
+      "appendFileSync(import.meta.dirname+'/trace',String(h.round));",
+      "if (h.round===2 && !existsSync(import.meta.dirname+'/continue')) process.exit(1);",
+      "if (existsSync('test.json') || existsSync('.git') || process.env.GH_TOKEN) process.exit(1);",
+      "if (readFileSync('x.js','utf8') !== String(h.round)) process.exit(1);",
+      "if (!process.env.PI_ACTION_PROMPT.includes(h.scope + ' scope')) process.exit(1);",
+      'setOutput("result", h.round === 1 ? ' +
+        JSON.stringify(answer([bug])) +
+        " : " +
+        JSON.stringify(answer([], [1])) +
+        ");",
+      'setOutput("turns", "2");',
+    ].join("\n")
+  );
+  const invoke = (flag) =>
+    JSON.parse(
+      execFileSync(
+        process.execPath,
+        [
+          path.join(root, "backtest/cli.mjs"),
+          "--live",
+          "--base",
+          base,
+          "--sha",
+          last,
+          "--replay",
+          flag,
+          path.join(cwd, "live.json"),
+        ],
+        {
+          cwd,
+          encoding: "utf8",
+          stdio: ["ignore", "pipe", "pipe"],
+          env: {
+            PATH: process.env.PATH,
+            PI_ACTION_EXTENSION_DIR: root,
+            PI_ACTION_CPA_BASE_URL: "https://example.invalid",
+            PI_ACTION_CPA_API_KEY: "fixture-only",
+          },
+        }
+      )
+    );
+  assert.throws(
+    () => invoke("--checkpoint"),
+    (e) => e.status === 1
+  );
+  assert.equal(JSON.parse(readFileSync(path.join(cwd, "live.json"), "utf8")).rows.length, 1);
+  writeFileSync(path.join(root, "continue"), "");
+  const live = invoke("--resume");
+  assert.equal(readFileSync(path.join(root, "trace"), "utf8").match(/1/g).length, 3); // two reviewers and judge, once
+
+  assert.deepEqual(
+    live.rows.map((row) => [row.open, row.fixed, row.reviewerTurns]),
+    [
+      [1, 0, 4],
+      [0, 1, 4],
+    ]
+  );
+});
