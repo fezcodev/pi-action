@@ -5,6 +5,14 @@
 
 const PROVIDER_NAME = "cpa";
 
+// An omitted fusion cap is 40. Explicitly blank inputs historically used runner.mjs defaults.
+export function reviewerLimits(maxTurns = "40", timeout = "20") {
+  return {
+    turns: Number.parseInt(maxTurns.trim() || "25", 10),
+    minutes: Number.parseFloat(timeout.trim() || "20"),
+  };
+}
+
 /** Normalize one gateway model id (mirroring runner.mjs). */
 export function normalizeGatewayModel(raw, inputName = "models") {
   let value = String(raw ?? "").trim();

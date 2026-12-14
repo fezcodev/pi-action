@@ -49,19 +49,17 @@ directory, and the review mode (`verdict` or `comment`). Do not read your proces
      guard, caller, or test already handles it.
    - Remember: a candidate's memory of third-party APIs may be stale. Drop any claim that an API,
      field, or option does not exist unless the checkout itself confirms it.
-3. **Apply the agreement + materiality rubric:**
-   - **Cross-reviewer consensus (2+ reviewers flagged the same root cause):** High signal. If it
-     holds up against the code on disk and is material under normal use, keep it as a blocking
-     finding. Still drop it if both reviewers shared a hallucination refuted by the code.
-   - **Single-reviewer finding:** Be skeptical. Keep it as blocking **only** when you independently
-     confirm a concrete, realistic, merge-blocking failure (correctness, security, data safety,
-     or operability) whose fix is clearly net-positive. Missing coverage alone is not a blocker.
-   - Reconstruct the event order in each proposed failure. An uncommon but legal sequence can be
-     material. Check whether the operation that consumes or resets state actually owns that state.
-     Reject the claim if ordering guarantees or guards rule it out, not just because tests are green.
-   - For both groups, apply the contract's materiality test. Recheck intent and validation in the PR
-     description. Don't shift the original goalposts to a speculative residual case.
-   - Reject unrelated or pre-existing issues, including ones both reviewers found. Require evidence that this PR caused the failure. Do not add optional notes.
+3. **Apply the same evidence threshold to every finding.** Reviewer agreement is not proof and
+   another reviewer's silence is not counterevidence. Judge the claim, not the vote count.
+   - Identify the supported input, changed operation, expected result and actual result. Check the
+     proposed counterexample against real callers, including dispatch, ordering and error handling.
+     Look for a guard or a documented guarantee that rules it out, not just a passing happy-path test.
+   - For new functionality, compare the implementation with the promise this PR makes. A material
+     failure of a newly added feature counts even when the base had no such feature. A prior round's
+     approval does not cover behavior changed since then. Do not infer intent from implementation alone.
+   - Keep a demonstrated material failure even if only one reviewer found it. Drop unsupported,
+     immaterial, intentional, dismissed or unrelated claims. Do not demand unrelated improvements,
+     speculative residual fixes or tests alone. Do not add optional notes.
 4. Verify every prior open ID against the checkout even when candidates disagree. Preserve human dismissals. Do not conflate two independent failures merely because they share a file.
 
 Return only the VERDICT and JSON described in `contract.md`.

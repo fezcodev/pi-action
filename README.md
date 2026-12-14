@@ -162,7 +162,8 @@ synthesizes their findings into a single review. Copy
   never retries a decision.
 - **Skeptical verifier synthesis:** when 2+ reviewers survive and at least one raises a
   blocker, `judge-model` (default `cpa/claude-opus-5-5`, falling back to `cpa/gpt-6.2-sol`)
-  verifies the anonymized reports against the checkout. If the judge exhausts quota, respect
+  verifies the anonymized reports against the checkout using the same evidence threshold for
+  single-reviewer and consensus findings. If the judge exhausts quota, respect
   `on-rate-limit` rather than publishing one incomplete candidate.
 
 ### Replay historical changes

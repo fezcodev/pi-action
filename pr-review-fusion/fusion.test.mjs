@@ -12,11 +12,19 @@ import {
   parseModels,
   parseModelSlots,
   reorderDiffFiles,
+  reviewerLimits,
   slotLabel,
   stripProviderPrefix,
 } from "./fusion-lib.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+
+test("reviewer budgets preserve runner defaults for blank action inputs", () => {
+  assert.deepEqual(reviewerLimits(), { turns: 40, minutes: 20 });
+  assert.deepEqual(reviewerLimits("", " "), { turns: 25, minutes: 20 });
+  assert.deepEqual(reviewerLimits(" 8 ", "0.5"), { turns: 8, minutes: 0.5 });
+  assert.ok(Number.isNaN(reviewerLimits("invalid").turns));
+});
 
 test("parseModels normalizes, deduplicates, and rejects invalid gateway models", () => {
   assert.deepEqual(parseModels("gpt-6.2-sol, cpa/claude-opus-5-5\ncpa/gpt-6.2-sol"), [

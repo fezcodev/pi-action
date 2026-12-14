@@ -28,6 +28,7 @@ import {
   parseModels,
   parseModelSlots,
   reorderDiffFiles,
+  reviewerLimits,
   slotLabel,
   stripProviderPrefix,
 } from "./fusion-lib.mjs";
@@ -62,7 +63,7 @@ const reviewerSkill = env("PI_ACTION_SKILL");
 const judgeSkill = env("PI_FUSION_JUDGE_SKILL");
 const reviewerThinking = env("PI_ACTION_THINKING", "medium");
 const judgeThinking = env("PI_FUSION_JUDGE_THINKING", "medium");
-const reviewerMaxTurns = env("PI_ACTION_MAX_TURNS", "40");
+const limits = reviewerLimits(process.env.PI_ACTION_MAX_TURNS, process.env.PI_ACTION_TIMEOUT_MINUTES);
 const judgeMaxTurns = env("PI_FUSION_JUDGE_MAX_TURNS", "25");
 const onRateLimit = env("PI_ACTION_ON_RATE_LIMIT", "skip").toLowerCase();
 
@@ -200,13 +201,13 @@ const reviewerPromises = modelSlots.map(async ({ model, fallbacks }, index) => {
     `verdict message. The prefetched context directory is ${slotContextDir}. Review mode: ${mode}.\n` +
     `Discovery pass: ${focus} Look for a concrete counterexample before concluding the change is safe. ` +
     "Do not discard a demonstrated regression merely because it needs an uncommon but supported sequence. Apply the publication threshold after tracing it.";
-  const deadline = Date.now() + Number.parseFloat(env("PI_ACTION_TIMEOUT_MINUTES", "20")) * 60000;
+  const deadline = Date.now() + limits.minutes * 60000;
   const transcript = `${slug}-${stripProviderPrefix(model).replace(/[^a-zA-Z0-9._-]/g, "_")}`;
   let turns = 0;
   let canRetryApproval = false;
   const run = { slot: label, requestedModel: model, status: "failed", result: "", verdict: "", error: "" };
   for (let attempt = 0; attempt <= 1; attempt++) {
-    const remaining = Number.parseInt(reviewerMaxTurns, 10) - turns;
+    const remaining = limits.turns - turns;
     const minutes = (deadline - Date.now()) / 60000;
     if (attempt) {
       if (!(remaining > 0 && minutes > 0)) break;
@@ -358,7 +359,9 @@ const judgePrompt =
   `Synthesize and verify the independent pull request reviews for #${prNumber} in ${repo} following the ` +
   `pr-review-fusion skill in ${history.scope} scope, and end with your final verdict message. The prefetched PR context directory ` +
   `is ${contextDir}. The anonymized candidate reviews directory is ${candidatesDir} ` +
-  `(${candidateFiles.join(", ")}). Review mode: ${mode}.`;
+  `(${candidateFiles.join(", ")}). Review mode: ${mode}. ` +
+  "Evaluate each distinct claim on its evidence, not the vote count. Another reviewer reporting no findings is not a rebuttal. " +
+  "Check newly introduced behavior against the PR’s stated requirements as well as the base. A feature absent on base can still be broken by this change.";
 
 process.stdout.write(`pi-pr-review-fusion: running skeptical verifier (${judgeModel}) across ${surviving.length} candidate review(s)...\n`);
 
