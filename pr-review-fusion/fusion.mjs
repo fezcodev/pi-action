@@ -272,7 +272,7 @@ if (strategy === "behavioral" && history.scope === "full" && !history.previous &
   };
   const judge = { model: judgeModel, fallbacks: judgeFallbacks };
   let phase = "planning";
-  const ask = async ({ name, slot, prompt, turns, minutes, noTools, continueModel, turnPool }) => {
+  const ask = async ({ name, slot, prompt, turns, minutes, noTools, continueModel }) => {
     phase = name.split("-")[0];
     if (Buffer.byteLength(prompt) > 96000) {
       summary(name + ": input too large to review safely.");
@@ -280,7 +280,6 @@ if (strategy === "behavioral" && history.scope === "full" && !history.previous &
     }
     const flags = ["--behavioral"];
     if (noTools) flags.push("--no-tools");
-    else if (turnPool) flags.push("--turn-pool", turnPool);
     const { code, outputs } = await runSlot({
       name, transcriptName: name, flags,
       envOverrides: {
@@ -292,14 +291,11 @@ if (strategy === "behavioral" && history.scope === "full" && !history.previous &
     });
     if (outputs["rate-limited"] === "true") throw new Quota();
     const used = Number(outputs.turns);
-    const borrowed = Number(outputs["borrowed-turns"] || 0);
-    if (code || !outputs.result || !outputs["model-used"] || !Number.isSafeInteger(used) || used < 1 ||
-        borrowed !== Math.max(0, used - turns) || (borrowed && !turnPool)) {
+    if (code || !outputs.result || !outputs["model-used"] || !Number.isSafeInteger(used) || used < 1 || used > turns) {
       summary(name + ": runner failed or returned no usable answer.");
       throw Error("Failed behavioral stage");
     }
-    const wait = Number(outputs["pool-wait-ms"] || 0);
-    summary(`${name}: ${used}/${turns + borrowed} turns (${borrowed} borrowed, ${wait} ms waiting).`);
+    summary(`${name}: ${used}/${turns} turns.`);
     return { text: outputs.result, model: outputs["model-used"], turns: used };
   };
   try {

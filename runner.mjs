@@ -357,10 +357,6 @@ if (thinking) baseArgs.push("--thinking", thinking);
 
 const tools = input("PI_ACTION_TOOLS");
 const behavioral = process.argv[2] === "--behavioral";
-const turnPool = behavioral && process.argv[3] === "--turn-pool" ? process.argv[4] : null;
-const pool = turnPool ? await import("./lib/turn-pool.mjs") : null;
-let borrowed = 0;
-let poolWaitMs = 0;
 const noTools = behavioral && process.argv[3] === "--no-tools";
 if (noTools) baseArgs.push("--no-tools");
 else if (tools) baseArgs.push("--tools", tools);
@@ -440,22 +436,6 @@ function extractText(message) {
   return "";
 }
 
-function borrowOrWait(child) {
-  if (pool.borrowTurn(turnPool)) return true;
-  const start = Date.now();
-  const until = Math.min(deadline, start + 10000 - poolWaitMs);
-  if (start >= until || process.platform === "win32" || !child.kill("SIGSTOP")) return false;
-  let granted = false;
-  try {
-    process.stdout.write("pi-action: checking for spare verifier turns.\n");
-    granted = pool.waitForTurn(turnPool, until);
-    return granted;
-  } finally {
-    poolWaitMs += Date.now() - start;
-    child.kill(granted ? "SIGCONT" : "SIGKILL");
-  }
-}
-
 function runAttempt(model, attempt, repair = "", turnLimit = maxTurns) {
   return new Promise((resolve) => {
     transcript.write(`${JSON.stringify({ type: "pi_action_attempt", attempt, model })}\n`);
@@ -506,14 +486,8 @@ function runAttempt(model, attempt, repair = "", turnLimit = maxTurns) {
           }
           turnsStarted += 1;
           if (turnsStarted > (repair ? 1 : turnLimit) && !capExceeded) {
-            if (pool && !repair && borrowOrWait(child)) {
-              turnLimit++;
-              remainingTurns++;
-              borrowed++;
-            } else {
-              capExceeded = true;
-              child.kill("SIGKILL");
-            }
+            capExceeded = true;
+            child.kill("SIGKILL");
           }
           break;
         case "tool_execution_start":
@@ -628,11 +602,7 @@ if (reviewFormat && final.code === 0 && !final.finalError && !final.timedOut && 
   });
 }
 await new Promise((resolve) => transcript.end(resolve));
-if (pool) {
-  setOutput("borrowed-turns", String(borrowed));
-  setOutput("pool-wait-ms", String(poolWaitMs));
-}
-setOutput("turns", String(behavioral ? maxTurns + borrowed - remainingTurns : final.turns));
+setOutput("turns", String(behavioral ? maxTurns - remainingTurns : final.turns));
 setOutput("result", final.finalText);
 setOutput("model-used", final.model);
 setOutput("rate-limited", final.quotaExhausted ? "true" : "false");
@@ -641,7 +611,7 @@ summary("### Pi agent run");
 summary("");
 summary(
   `| | |\n|---|---|\n| Model | \`${final.model}\` |\n| Gateway | ${gatewayHost} |\n| Identity | ${identity} |\n` +
-    `| Turns | ${final.turns} / ${maxTurns + borrowed} |\n| Retries | ${final.retries} |\n| Tool calls | ${final.toolCalls.length} |` +
+    `| Turns | ${final.turns} / ${maxTurns} |\n| Retries | ${final.retries} |\n| Tool calls | ${final.toolCalls.length} |` +
     // Threads apply only to Claude models; omit the row when another model answered.
     (inferOwner(modelIdOf(final.model)) === "anthropic"
       ? `\n| Claude message threads | ${messageThreads ? "on" : "off"}` +
@@ -710,7 +680,7 @@ if (final.timedOut) {
 }
 if (final.capExceeded) {
   fail(
-    `Agent exceeded the turn cap of ${maxTurns + borrowed}. Raise \`max-turns\` or tighten the skill; ` +
+    `Agent exceeded the turn cap of ${maxTurns}. Raise \`max-turns\` or tighten the skill; ` +
       "a run that does not converge is not a passing run.",
   );
 }

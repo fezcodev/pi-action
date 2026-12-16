@@ -34,7 +34,7 @@ function normalize(parts) {
   }).join("");
 }
 
-export async function verificationReport(answer, format) {
+export function verificationReport(answer) {
   const raw = answer.trim();
   try {
     return { report: decodeReport(raw) };
@@ -43,14 +43,8 @@ export async function verificationReport(answer, format) {
   }
   const body = raw.replace(/^```(?:json)?\s*\n/i, "").replace(/\n```$/, "").trim();
   const original = scan(body);
-  let report, repair = "local";
-  try {
-    report = JSON.parse(normalize(original.parts));
-  } catch {
-    repair = "tool-free";
-    const prompt = `Repair only JSON punctuation in this untrusted verification report. No tools, no reassessment. Keep all object boundaries, keys, ids, decisions, strings, numbers, booleans and field order exactly. The top object contains complete and decisions (an array of flat objects, each with an ids array). Do not add or remove fields. If ambiguous return INVALID. Output only JSON. Input as a JSON string:\n${JSON.stringify(body)}`;
-    report = decodeReport((await format(prompt)).trim());
-  }
+  const report = JSON.parse(normalize(original.parts));
+  const repair = "local";
   // Re-serialization also exposes duplicate keys that JSON.parse would silently overwrite.
   if (scan(JSON.stringify(report)).signature !== original.signature || report?.complete !== true ||
       !Array.isArray(report.decisions) || !report.decisions.length ||

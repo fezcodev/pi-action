@@ -4,7 +4,6 @@ import { assess } from "../pr-review/lifecycle.mjs";
 import { stripProviderPrefix } from "./fusion-lib.mjs";
 import { changes, discover, groupingPrompt, investigation, partition } from "./investigation.mjs";
 import { classify, consequenceCategories } from "./consequences.mjs";
-import { releaseTurns, withTurnPool } from "../lib/turn-pool.mjs";
 
 export function planReview(files, limits, judgeTurns, lookup = () => []) {
   if (![limits.turns, judgeTurns].every(n => Number.isSafeInteger(n) && n > 0) ||
@@ -150,17 +149,16 @@ export async function reviewBehaviors({ files, history, limits, judgeTurns, slot
   const deadline = Date.now() + limits.minutes * 60000;
   const judgeRuns = [];
   let available = plan.verification;
-  async function check(name, prompt, turns, noTools = false, turnPool) {
+  async function check(name, prompt, turns, noTools = false) {
     const minutes = (deadline - Date.now()) / 60000;
     if (minutes <= 0) throw Error("Verification timed out");
     if (turns <= 0 || turns > available) throw Error("Verification budget exhausted");
     available -= turns;
-    const reply = await ask({ name, prompt, turns, minutes, slot: judge, noTools, turnPool });
-    available += turns - reply.turns;
-    const borrowed = Math.max(0, reply.turns - turns);
-    if (!Number.isSafeInteger(reply.turns) || reply.turns < 1 || (borrowed && !turnPool) || available < 0)
+    const reply = await ask({ name, prompt, turns, minutes, slot: judge, noTools });
+    if (!Number.isSafeInteger(reply.turns) || reply.turns < 1 || reply.turns > turns)
       throw Error("Invalid verification turn count");
-    judgeRuns.push({ name, model: reply.model, turns: reply.turns, borrowed });
+    available += turns - reply.turns;
+    judgeRuns.push({ name, model: reply.model, turns: reply.turns });
     return reply.text;
   }
   const claims = sources.map(s => s.claim);
@@ -173,25 +171,17 @@ export async function reviewBehaviors({ files, history, limits, judgeTurns, slot
   const count = Math.min(groups.length, 3, split ? Math.max(1, Math.floor(budget / 6)) : 1);
   const batches = Array.from({ length: count }, () => []);
   groups.forEach((ids, i) => batches[i % count].push(ids.map(id => ({ id, ...claims[id] }))));
-  const answers = await withTurnPool(count, pool => parallel(batches, async (batch, i) => {
+  const answers = await parallel(batches, (batch, i) => {
     const turns = Math.floor(budget / count) + Number(i < budget % count);
-    const name = `verify-${i + 1}`;
-    try {
-      return await check(name, verificationPrompt(contextDir, batch, turns), turns, false, pool);
-    } finally {
-      const used = judgeRuns.find(r => r.name === name)?.turns ?? turns;
-      if (pool) releaseTurns(pool, turns - used, i);
-    }
-  }));
-  // Only spend leftover turns after every borrower has finished.
+    return check(`verify-${i + 1}`, verificationPrompt(contextDir, batch, turns), turns);
+  });
   const repairs = [];
-  async function parse(answer, batch, name, retry = false) {
-    const { report, repair } = await verificationReport(answer, prompt => check("format-" + name, prompt, noToolTurns(), true));
+  function parse(answer, batch, name, retry = false) {
+    const { report, repair } = verificationReport(answer);
     if (repair) repairs.push({ name, repair });
     return decisions(report, batch, sources, retry);
   }
-  const verified = [];
-  for (const [i, answer] of answers.entries()) verified.push(await parse(answer, batches[i], `verify-${i + 1}`));
+  const verified = answers.map((answer, i) => parse(answer, batches[i], `verify-${i + 1}`));
   const rows = verified.flatMap(v => v.results);
   const corrections = verified.flatMap(v => v.corrections);
   if (corrections.length) {
@@ -199,7 +189,7 @@ export async function reviewBehaviors({ files, history, limits, judgeTurns, slot
     const targeted = corrections.map(({ ids }) => ids.map(id => ({ id, ...claims[id] })));
     const prompt = verificationPrompt(contextDir, targeted, available, corrections);
     const answer = await check("verify-correction", prompt, available);
-    const retry = await parse(answer, targeted, "verify-correction", true);
+    const retry = parse(answer, targeted, "verify-correction", true);
     // Correcting public fields must never remove or downgrade a confirmed issue.
     for (const { ids, disposition } of corrections) {
       if (disposition && !retry.results.some(r => r.disposition === disposition &&
@@ -215,7 +205,7 @@ export async function reviewBehaviors({ files, history, limits, judgeTurns, slot
     result, advisories, reviewers, judgeRuns, repairs,
     stats: { tier: plan.tier, claims: reviewers.reduce((n, r) => n + r.claims.length, 0), mechanisms: rows.length,
       batches: count + Number(corrections.length > 0), blockers: findings.length,
-      corrected: corrections.length, borrowed: judgeRuns.reduce((n, r) => n + r.borrowed, 0),
+      corrected: corrections.length,
       discoveryTurns: reviewers.reduce((n, r) => n + r.turns, 0),
       judgeTurns: judgeRuns.reduce((n, r) => n + r.turns, 0), cap: plan.discovery * slots.length + plan.verification },
   };

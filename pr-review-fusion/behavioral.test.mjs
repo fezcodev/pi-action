@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { publication } from "../pr-review/lifecycle.mjs";
 import { parseGithubOutput } from "./fusion-lib.mjs";
-import { borrowTurn, releaseTurns, withTurnPool } from "../lib/turn-pool.mjs";
 import { planReview, Quota, reviewBehaviors } from "./behavioral.mjs";
+import { changes, discover, investigation, partition } from "./investigation.mjs";
 
 const history = { scope: "full", open: [], dismissed: [], next: 1, round: 1 };
 const files = [{ filename: "x.js", additions: 1, deletions: 0, patch: "+await refresh()" }];
@@ -23,6 +23,28 @@ const decision = (ids, consequence = "degradation") => ({ ids, consequence, intr
 const reply = (model, body) => ({ model, turns: 1, text: JSON.stringify({ complete: true, ...body }) });
 const publish = (report, extra = {}) => publication({ ...report, history, files, pr: { head_sha: "sha" },
   mode: "verdict", repo: "test/repo", model: "alpha", ...extra });
+
+test("diff triggers cover removals and ignore context, prose and tests", () => {
+  const patch = "diff --git a/x.ts b/x.ts\n--- a/x.ts\n+++ b/x.ts\n cancel()\n-finally { cleanup() }\n+throw new Error()";
+  const changed = changes(["x.ts", "x.test.ts", "README.md"].map(path => ({ path, patch })));
+  assert.deepEqual(changed.map(f => f.checks), [["failure", "lifetime"], [], []]);
+  assert.match(investigation(changed, ["caller.ts:2"]), /caller.ts:2/);
+  assert.doesNotMatch(investigation(changed, []), /loading flags/);
+});
+
+test("discovery keeps every claim, checks anchors and strips extra fields", () => {
+  const answer = c => JSON.stringify({ coverage: [{ path: "x.js", behavior: "checks caller" }], claims: Array(4).fill(c) });
+  const result = discover(answer({ ...claim(2), reviewer: "Claude" }), ["x.js"]);
+  assert.equal(result.claims.length, 4);
+  assert.deepEqual(result.claims[3], claim(2));
+  assert.throws(() => discover(answer(claim(2)), ["y.js"]));
+});
+
+test("partition never silently drops or doubles a claim", () => {
+  for (const groups of [[[0], [0]], [[0]], [[1], [2]], [[], [0, 1]], [["0"], [1]]])
+    assert.throws(() => partition(JSON.stringify({ groups }), 2));
+  assert.deepEqual(partition('{"groups":[[1,0]]}', 2), [[0, 1]]);
+});
 
 test("small edits get cheaper budgets; removed reliability paths and incomplete patches escalate", () => {
   const plan = patch => planReview([{ ...files[0], patch }], limits, 25);
@@ -190,20 +212,11 @@ test("correcting evidence cannot demote a verified blocker", async () => {
   assert.equal(publish(await run(decision([0], "data-loss"))).event, "REQUEST_CHANGES");
 });
 
-test("a slow verifier can spend only a completed sibling's unused turns", async () => {
-  const report = await reviewBehaviors({ ...options, ask: async ({ slot, name, turnPool, turns }) => {
-    if (slot !== "judge") return reply(slot, { coverage, claims: [claim(1), claim(2)] });
-    if (name === "group") return reply(slot, { groups: [[0], [1]] });
-    if (name === "verify-1") return { ...reply(slot, { decisions: [decision([0])] }), turns: turns - 2 };
-    assert.equal(borrowTurn(turnPool), false);
-    await new Promise(resolve => setImmediate(resolve));
-    assert.equal(borrowTurn(turnPool), true);
-    assert.equal(borrowTurn(turnPool), true);
-    assert.equal(borrowTurn(turnPool), false);
-    return { ...reply(slot, { decisions: [decision([1])] }), turns: turns + 2 };
-  } });
-  assert.equal(report.stats.judgeTurns, 16);
-  assert.equal(report.stats.borrowed, 2);
+test("a verifier cannot report more turns than it was given", async () => {
+  await assert.rejects(reviewBehaviors({ ...options, ask: ({ slot, turns }) => {
+    if (slot !== "judge") return reply(slot, { coverage, claims: [claim(1)] });
+    return { ...reply(slot, { decisions: [decision([0])] }), turns: turns + 1 };
+  } }), /Invalid verification turn count/);
 });
 
 test("exhausted budgets never restart discovery or convert an incomplete verification to approval", async () => {
@@ -266,10 +279,6 @@ if (process.env.SIM_FOLLOWUP && prompt.includes('mandatory response format')) {
 if (args.includes('--skill') || prompt.includes('mandatory response format') || group!==args.includes('--no-tools') || group===args.includes('--tools')) process.exit(2);
 const claim=${JSON.stringify(claim(1))};
 claim.line=process.env.SIM_QUOTA ? (process.env.HOME.includes('discovery-1') ? 1 : 2) : (process.env.PI_MODEL_ID==='alpha'?1:2);
-if (process.env.EXTRA_TURN) {
-  console.log(JSON.stringify({type:'turn_start'}));
-  setTimeout(() => {}, 250);
-}
 const body=group ? {groups:[[0,1]]} : prompt.includes('private discovery') ? {coverage:${JSON.stringify(coverage)},claims:[claim]} : {decisions:[${JSON.stringify(decision([0, 1]))}]};
 const text=JSON.stringify({complete:true,...body});
 for(const event of [{type:'turn_start'},{type:'message_end',message:{role:'assistant',content:text}},{type:'agent_end'}]) console.log(JSON.stringify(event));
@@ -293,28 +302,6 @@ for(const event of [{type:'turn_start'},{type:'message_end',message:{role:'assis
   assert.equal(post.event, "APPROVE");
   assert.match(post.visible, /Ignore stale updates/);
   assert.match(readFileSync(path.join(dir, "summary"), "utf8"), /2 discovery \+ 2 verification/);
-
-  await withTurnPool(2, async pool => {
-    const use = donate => new Promise((resolve, reject) => {
-      const child = spawn(process.execPath, [path.resolve(import.meta.dirname, "../runner.mjs"),
-      "--behavioral", "--turn-pool", pool], { cwd: dir, encoding: "utf8", env: {
-      PATH: dir, HOME: dir, NODE_OPTIONS: "--import=" + dir + "/offline.mjs", RUNNER_TEMP: dir,
-      PI_ACTION_EXTENSION_DIR: dir, GITHUB_OUTPUT: out, PI_ACTION_CPA_API_KEY: "offline-fixture",
-      PI_ACTION_CPA_BASE_URL: "https://example.invalid/v1", PI_ACTION_TOOLS: "read", PI_ACTION_MODEL: "alpha",
-      PI_ACTION_MAX_TURNS: "1", PI_ACTION_PROMPT: "Check.", EXTRA_TURN: "yes" } });
-      child.on("error", reject);
-      child.stdout.on("data", chunk => {
-        if (donate && chunk.toString().includes("checking for spare verifier turns")) releaseTurns(pool, 1, 0);
-      });
-      child.on("close", resolve);
-    });
-    assert.equal(await use(true), 0);
-    const spent = parseGithubOutput(readFileSync(out, "utf8"));
-    assert.equal(spent["borrowed-turns"], "1");
-    assert.equal(spent.turns, "2");
-    assert.ok(Number(spent["pool-wait-ms"]) < 10000);
-    assert.equal(await use(false), 1);
-  });
 
   const again = env => {
     writeFileSync(out, "");

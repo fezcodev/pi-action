@@ -172,7 +172,7 @@ pinned commit and inspect the dry-run summary before enabling posts:
 On the first review two independent investigators read the full change in parallel, each with
 its own read-only checkout, and feed their combined claims into one shared verification stage. The checkout stays read-only
 (`read` required; `grep`, `find`, `ls` optional).
-The action does not run project code or the backtest's executable probes.
+The action does not run project code.
 
 Exact duplicates are collapsed locally. With enough budget, a tool-free pass groups related
 hypotheses before up to three verification batches run in parallel. Otherwise one verifier
@@ -181,11 +181,9 @@ or unavailable devices are recorded as limitations, not evidence of a defect. If
 leaves part of the change unreviewed, it can finish once within its remaining budget. Its first
 claims are retained. Verifiers return structured evidence. Only omitted, contradictory or
 incomplete decisions get one targeted correction within the remaining budget. A correction
-cannot demote a confirmed blocker. Malformed verifier JSON gets a bounded punctuation-only
-repair: local normalization first, then at most one tool-free turn per malformed answer if
-budget remains. Object boundaries, keys, IDs and values must be preserved in order. JavaScript
-renders the selected evidence directly at the
-verified locations; there is no writing agent. Unresolved or invalid reviews are not posted.
+cannot demote a confirmed blocker. Malformed verifier JSON gets a local punctuation-only repair
+that must preserve object boundaries, keys, IDs and values in order. JavaScript renders the
+selected evidence directly at the verified locations; there is no writing agent. Unresolved or invalid reviews are not posted.
 Any required stage exhausting quota follows `on-rate-limit`.
 
 | Initial review | Turns per discovery model | Total judge turns, including grouping and correction |
@@ -195,10 +193,7 @@ Any required stage exhausting quota follows `on-rate-limit`.
 | Large (>12 files, >400 changed lines, ≥4 check types, or missing file patch) | 32 | 25 |
 
 `max-turns` and `judge-max-turns` can lower those ceilings. Fallback attempts share the slot's
-turns. Parallel verifiers can borrow unused turns from finished siblings, one turn at a time.
-On Linux each verifier can pause for up to 10 seconds total for a sibling to finish, within
-the original deadline and judge ceiling. The summary reports usage; turns are not a token or
-dollar limit.
+turns. The summary reports usage; turns are not a token or dollar limit.
 
 A verified material failure can block even if only one model found it. Corroborated
 non-blocking notes require two discovery models plus independent verification. At most two notes

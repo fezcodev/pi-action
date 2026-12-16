@@ -115,10 +115,6 @@ Use `none` for a claim without an established failure. An unknown category or `n
 computed disposition; compare claims and gates as well as snapshot verdicts. The verifier still
 interprets the evidence, so deterministic mapping does not guarantee identical classifications.
 
-For scoped discovery, triggered behavioral checks, clustered verification and optional isolated
-base/head experiments, see the [functional investigation adapter](behavior/README.md). This is a
-separate programmatic backtest, not an additional `cli.mjs` flag.
-
 ## Resuming
 
 Live runs print a private checkpoint path on stderr. Set `--checkpoint FILE` to choose a new
