@@ -28,6 +28,7 @@ try {
     pr: snapshot,
     files: read("files.json"),
     result: process.env.PI_RESULT,
+    advisories: JSON.parse(env("PI_FUSION_ADVISORIES") || "[]"),
     mode,
     model: env("PI_MODEL_USED"),
     partial: partialDiff,
@@ -38,7 +39,7 @@ try {
   fail(TITLE, "Unusable review: " + error.message);
 }
 const { body } = plan;
-if (leakedSecrets(body + JSON.stringify(plan.state), process.env.PI_GUARDED_SECRETS).length) {
+if (leakedSecrets(body + JSON.stringify(plan.state) + env("PI_FUSION_ADVISORIES"), process.env.PI_GUARDED_SECRETS).length) {
   fail(TITLE, "Review contains a guarded credential.");
 }
 setOutput("verdict", plan.verdict);
