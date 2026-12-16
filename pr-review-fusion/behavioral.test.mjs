@@ -254,6 +254,11 @@ if (process.env.SIM_QUOTA && process.env.PI_MODEL_ID==='alpha' && prompt.include
   console.log(JSON.stringify({type:'message_end',message:{role:'assistant',stopReason:'error',errorMessage:'rate limit reached'}}));
   process.exit(0);
 }
+if (process.env.SIM_JUDGE_QUOTA && process.env.PI_MODEL_ID==='alpha' && !prompt.includes('private discovery')) {
+  console.log(JSON.stringify({type:'turn_start'}));
+  console.log(JSON.stringify({type:'message_end',message:{role:'assistant',stopReason:'error',errorMessage:'rate limit reached'}}));
+  process.exit(0);
+}
 if (process.env.SIM_FOLLOWUP && prompt.includes('mandatory response format')) {
   for(const event of [{type:'turn_start'},{type:'message_end',message:{role:'assistant',content:'VERDICT: approve'}},{type:'agent_end'}]) console.log(JSON.stringify(event));
   process.exit(0);
@@ -325,6 +330,15 @@ for(const event of [{type:'turn_start'},{type:'message_end',message:{role:'assis
   const skipped = again({ ...quota, PI_ACTION_MAX_TURNS: "1" });
   assert.equal(skipped["rate-limited"], "true");
   assert.equal(skipped.result, undefined);
+
+  const judgeFallback = again({
+    SIM_JUDGE_QUOTA: "yes",
+    PI_FUSION_JUDGE_MODEL: "alpha",
+    PI_FUSION_JUDGE_FALLBACK_MODELS: "beta",
+  });
+  assert.equal(judgeFallback["rate-limited"], "false");
+  assert.equal(judgeFallback["judge-model-used"], "cpa/beta");
+  assert.equal(JSON.parse(judgeFallback.advisories).length, 1);
 
   writeFileSync(path.join(ctx, "review-history.json"), JSON.stringify({ ...history, previous: { open: [] } }));
   const followup = again({ SIM_FOLLOWUP: "yes" });

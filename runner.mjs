@@ -361,7 +361,8 @@ const turnPool = behavioral && process.argv[3] === "--turn-pool" ? process.argv[
 const pool = turnPool ? await import("./lib/turn-pool.mjs") : null;
 let borrowed = 0;
 let poolWaitMs = 0;
-if (behavioral && process.argv[3] === "--no-tools") baseArgs.push("--no-tools");
+const noTools = behavioral && process.argv[3] === "--no-tools";
+if (noTools) baseArgs.push("--no-tools");
 else if (tools) baseArgs.push("--tools", tools);
 
 for (const skill of input("PI_ACTION_SKILL").split("\n").map((s) => s.trim()).filter(Boolean)) {
@@ -602,7 +603,7 @@ for (const [index, model] of modelChain.entries()) {
       "\n",
   );
   preflightProvider();
-  const result = await runAttempt(model, index + 1, "", remainingTurns);
+  const result = await runAttempt(model, index + 1, "", noTools ? 1 : remainingTurns);
   attempts.push(result);
   if (behavioral) remainingTurns -= result.turns;
   const next = modelChain[index + 1];

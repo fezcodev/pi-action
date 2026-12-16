@@ -164,15 +164,13 @@ export async function reviewBehaviors({ files, history, limits, judgeTurns, slot
     return reply.text;
   }
   const claims = sources.map(s => s.claim);
-  let budget = available;
+  const noToolTurns = (reserve = 0) => Math.min(Math.max(0, available - reserve), 1 + (judge?.fallbacks?.length ?? 0));
   // A single batch can group while verifying. Only pay for a partition when it enables parallelism.
   let groups = claims.map((_, id) => [id]);
-  const split = claims.length >= 2 && budget >= 13;
-  if (split) {
-    groups = partition(await check("group", groupingPrompt(claims), 1, true), claims.length);
-    budget--;
-  }
-  const count = Math.min(groups.length, 3, split ? Math.floor(budget / 6) : 1);
+  const split = claims.length >= 2 && available >= 13;
+  if (split) groups = partition(await check("group", groupingPrompt(claims), noToolTurns(6), true), claims.length);
+  const budget = available;
+  const count = Math.min(groups.length, 3, split ? Math.max(1, Math.floor(budget / 6)) : 1);
   const batches = Array.from({ length: count }, () => []);
   groups.forEach((ids, i) => batches[i % count].push(ids.map(id => ({ id, ...claims[id] }))));
   const answers = await withTurnPool(count, pool => parallel(batches, async (batch, i) => {
@@ -188,7 +186,7 @@ export async function reviewBehaviors({ files, history, limits, judgeTurns, slot
   // Only spend leftover turns after every borrower has finished.
   const repairs = [];
   async function parse(answer, batch, name, retry = false) {
-    const { report, repair } = await verificationReport(answer, prompt => check("format-" + name, prompt, 1, true));
+    const { report, repair } = await verificationReport(answer, prompt => check("format-" + name, prompt, noToolTurns(), true));
     if (repair) repairs.push({ name, repair });
     return decisions(report, batch, sources, retry);
   }
