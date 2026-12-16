@@ -93,7 +93,9 @@ export function progress(args, inputs) {
   }
   const sourceKey = digest.digest("hex");
   const candidates = candidateArchive(args, captured?.digest("hex") ?? sourceKey);
-  const verifier = args["verify-findings"] ? hash(readFileSync(new URL("verify.mjs", import.meta.url), "utf8")) : undefined;
+  const verifier = args["verify-findings"]
+    ? hash(["verify.mjs", "../pr-review-fusion/consequences.mjs"].map(file => readFileSync(new URL(file, import.meta.url), "utf8")))
+    : undefined;
   const consequences = args["consequence-policy"];
   const key = hash({ sourceKey, judge, archive: candidates?.id, frozen: candidates?.frozen, verifier, revision, consequences });
   const state = resume ? JSON.parse(readFileSync(file, "utf8")) : { key, rows: [], reviews: [] };

@@ -356,7 +356,10 @@ const thinking = input("PI_ACTION_THINKING");
 if (thinking) baseArgs.push("--thinking", thinking);
 
 const tools = input("PI_ACTION_TOOLS");
-if (tools) baseArgs.push("--tools", tools);
+const behavioral = process.argv[2] === "--behavioral";
+const noTools = behavioral && process.argv[3] === "--no-tools";
+if (noTools) baseArgs.push("--no-tools");
+else if (tools) baseArgs.push("--tools", tools);
 
 for (const skill of input("PI_ACTION_SKILL").split("\n").map((s) => s.trim()).filter(Boolean)) {
   if (!existsSync(skill)) fail(`Skill path does not exist: ${skill}`);
@@ -433,7 +436,7 @@ function extractText(message) {
   return "";
 }
 
-function runAttempt(model, attempt, repair = "") {
+function runAttempt(model, attempt, repair = "", turnLimit = maxTurns) {
   return new Promise((resolve) => {
     transcript.write(`${JSON.stringify({ type: "pi_action_attempt", attempt, model })}\n`);
     const child = spawn("pi", [...(repair ? formatArgs : baseArgs), "--model", model, repair || prompt], {
@@ -482,7 +485,7 @@ function runAttempt(model, attempt, repair = "") {
             break;
           }
           turnsStarted += 1;
-          if (turnsStarted > (repair ? 1 : maxTurns)) {
+          if (turnsStarted > (repair ? 1 : turnLimit) && !capExceeded) {
             capExceeded = true;
             child.kill("SIGKILL");
           }
@@ -548,7 +551,7 @@ function runAttempt(model, attempt, repair = "") {
       resolve({
         model,
         code,
-        turns: Math.min(turnsStarted, maxTurns),
+        turns: Math.min(turnsStarted, turnLimit),
         retries,
         toolCalls,
         finalText,
@@ -566,6 +569,7 @@ function runAttempt(model, attempt, repair = "") {
 }
 
 const attempts = [];
+let remainingTurns = maxTurns;
 for (const [index, model] of modelChain.entries()) {
   process.stdout.write(
     `pi-action: model=${model} gateway=${gatewayHost} max-turns=${maxTurns} identity=${identity}` +
@@ -573,11 +577,12 @@ for (const [index, model] of modelChain.entries()) {
       "\n",
   );
   preflightProvider();
-  const result = await runAttempt(model, index + 1);
+  const result = await runAttempt(model, index + 1, "", noTools ? 1 : remainingTurns);
   attempts.push(result);
+  if (behavioral) remainingTurns -= result.turns;
   const next = modelChain[index + 1];
   const reason = result.quotaExhausted ? "quota exhausted" : result.modelUnavailable ? "model unavailable" : "";
-  if (reason && next && Date.now() < deadline) {
+  if (reason && next && remainingTurns > 0 && Date.now() < deadline) {
     warn(`${model}: ${reason}; falling back to ${next}. ${result.finalError.slice(0, 200)}`);
     continue;
   }
@@ -597,7 +602,7 @@ if (reviewFormat && final.code === 0 && !final.finalError && !final.timedOut && 
   });
 }
 await new Promise((resolve) => transcript.end(resolve));
-setOutput("turns", String(final.turns));
+setOutput("turns", String(behavioral ? maxTurns - remainingTurns : final.turns));
 setOutput("result", final.finalText);
 setOutput("model-used", final.model);
 setOutput("rate-limited", final.quotaExhausted ? "true" : "false");
@@ -687,6 +692,7 @@ if (final.finalError) {
   fail(`Agent run ended on a model error: ${final.finalError.slice(0, 500)}`);
 }
 if (!final.sawAgentEnd) {
+  if (behavioral) fail("Behavioral review interrupted before agent_end.");
   warn("pi exited 0 without emitting agent_end; the transcript may be truncated.");
 }
 if (!final.finalText) {

@@ -37,10 +37,21 @@ const TITLE = "pi-pr-review-fusion";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const RUNNER_PATH = path.resolve(__dirname, "..", "runner.mjs");
 
+const strategy = env("PI_FUSION_STRATEGY", "classic");
+const maxAdvisories = env("PI_FUSION_MAX_ADVISORIES", "2");
 let modelSlots;
 let judgeModel;
 let judgeFallbacks;
 try {
+  if (!["classic", "behavioral"].includes(strategy)) throw Error("strategy must be classic or behavioral");
+  if (!/^[012]$/.test(maxAdvisories)) throw Error("max-advisories must be 0, 1 or 2");
+  if (strategy === "behavioral") {
+    const tools = env(process.argv.includes("--validate") ? "TOOLS" : "PI_ACTION_TOOLS").split(",").map(t => t.trim());
+    if (!tools.includes("read") || tools.some(t => !["read", "grep", "find", "ls"].includes(t)))
+      throw Error("Behavioral reviews require read and only support read,grep,find,ls");
+    if (process.argv.includes("--from-candidates") || process.argv.includes("--save-candidates"))
+      throw Error("Classic candidate archives do not support behavioral discovery");
+  }
   modelSlots = parseModelSlots(process.env.PI_FUSION_MODELS, "models");
   judgeModel = normalizeGatewayModel(env("PI_FUSION_JUDGE_MODEL") || modelSlots[0].model, "judge-model");
   judgeFallbacks = parseModels(process.env.PI_FUSION_JUDGE_FALLBACK_MODELS, "judge-fallback-models", {
@@ -112,7 +123,7 @@ function prepareSlotContext(slotDir, seed) {
 }
 
 /** Spawn one isolated runner.mjs child process and capture its outputs and transcript. */
-function runSlot({ name, transcriptName, envOverrides }) {
+function runSlot({ name, transcriptName, envOverrides, flags = ["--review"] }) {
   const slotDir = path.join(workDir, "runs", name);
   const slotHome = path.join(slotDir, "home");
   const slotTemp = path.join(slotDir, "tmp");
@@ -136,7 +147,7 @@ function runSlot({ name, transcriptName, envOverrides }) {
   };
 
   return new Promise((resolve) => {
-    const child = spawn(process.execPath, [RUNNER_PATH, "--review"], {
+    const child = spawn(process.execPath, [RUNNER_PATH, ...flags], {
       env: childEnv,
       stdio: ["ignore", "pipe", "pipe"],
     });
@@ -242,6 +253,85 @@ async function runDecision(name, transcriptName, envOverrides) {
   }
   return run;
 }
+
+// Once a PR has history the classic contract must reconcile every prior ID, even after a retarget.
+if (strategy === "behavioral" && history.scope === "full" && !history.previous && !history.earlier_rounds &&
+    !history.open.length && !history.dismissed.length) {
+  const { Quota, reviewBehaviors } = await import("./behavioral.mjs");
+  const { references } = await import("./references.mjs");
+  const lookup = delta => {
+    if (!env("PI_ACTION_TOOLS").split(",").some(tool => tool.trim() === "grep")) return [];
+    // A shallow checkout may have only the merge commit, not the PR head.
+    const { head_sha: head } = JSON.parse(readFileSync(path.join(contextDir, "pr.json"), "utf8"));
+    try {
+      return references({ checkout: process.cwd(), head }, delta);
+    } catch {
+      summary("Head symbol lookup unavailable; investigators will trace callers from the checkout.");
+      return [];
+    }
+  };
+  const judge = { model: judgeModel, fallbacks: judgeFallbacks };
+  let phase = "planning";
+  const ask = async ({ name, slot, prompt, turns, minutes, noTools, continueModel }) => {
+    phase = name.split("-")[0];
+    if (Buffer.byteLength(prompt) > 96000) {
+      summary(name + ": input too large to review safely.");
+      throw Error("Behavioral prompt too large");
+    }
+    const flags = ["--behavioral"];
+    if (noTools) flags.push("--no-tools");
+    const { code, outputs } = await runSlot({
+      name, transcriptName: name, flags,
+      envOverrides: {
+        PI_ACTION_PROMPT: prompt, PI_ACTION_PROMPT_FILE: "", PI_ACTION_SKILL: "",
+        PI_ACTION_MODEL: continueModel || slot.model, PI_ACTION_FALLBACK_MODELS: continueModel ? "" : slot.fallbacks.join("\n"),
+        PI_ACTION_THINKING: noTools ? "low" : slot === judge ? judgeThinking : reviewerThinking,
+        PI_ACTION_MAX_TURNS: String(turns), PI_ACTION_TIMEOUT_MINUTES: String(minutes),
+      },
+    });
+    if (outputs["rate-limited"] === "true") throw new Quota();
+    const used = Number(outputs.turns);
+    if (code || !outputs.result || !outputs["model-used"] || !Number.isSafeInteger(used) || used < 1 || used > turns) {
+      summary(name + ": runner failed or returned no usable answer.");
+      throw Error("Failed behavioral stage");
+    }
+    summary(`${name}: ${used}/${turns} turns.`);
+    return { text: outputs.result, model: outputs["model-used"], turns: used };
+  };
+  try {
+    const { result, advisories, reviewers, judgeRuns, stats, repairs } = await reviewBehaviors({
+      files, history, limits, judgeTurns: Number(judgeMaxTurns || "25"), slots: modelSlots, judge,
+      contextDir, maxAdvisories: Number(maxAdvisories), ask, lookup,
+      slotContext: i => prepareSlotContext(path.join(workDir, "runs", `discovery-${i + 1}`), i),
+    });
+    if (repairs.length) {
+      setOutput("format-repairs", String(repairs.length));
+      for (const { name, repair } of repairs) summary(`${name}: verified ${repair} JSON formatting recovery.`);
+    }
+    const models = reviewers.map(r => r.model);
+    const judges = [...new Set(judgeRuns.map(r => r.model))].sort().join(",");
+    summary(`### Behavioral review · ${stats.tier}\n\n${stats.claims} hypotheses → ${stats.mechanisms} mechanisms in ${stats.batches} verification batches → ${stats.blockers} blockers, ${advisories.length} notes.\n\nTurns: ${stats.discoveryTurns} discovery + ${stats.judgeTurns} verification (cap ${stats.cap}).`);
+    const limitations = reviewers.reduce((n, r) => n + r.limitations.length, 0);
+    if (limitations) summary(`Investigators reported ${limitations} external limitations. See the discovery transcripts.`);
+    setOutput("result", result);
+    setOutput("advisories", JSON.stringify(advisories));
+    setOutput("models-used", models.map(stripProviderPrefix).join(","));
+    setOutput("judge-model-used", judges);
+    setOutput("model-used", formatModelLabel(models, judges));
+    setOutput("rate-limited", "false");
+  } catch (error) {
+    if (error instanceof Quota) {
+      setOutput("rate-limited", "true");
+      if (onRateLimit !== "skip") fail(TITLE, "Behavioral review quota exhausted.");
+      warn(TITLE, "Behavioral review quota exhausted; no partial verdict published.");
+    } else {
+      const reason = error instanceof SyntaxError ? "invalid JSON" : "incomplete or invalid response";
+      fail(TITLE, `Behavioral review stopped during ${phase}: ${reason}. Check the stage transcripts; no verdict published.`);
+    }
+  }
+  process.exit(0);
+}
+if (strategy === "behavioral") summary("Follow-up: using the classic finding and dismissal contract.");
 
 const slotDesc = modelSlots.map((slot) =>
   slot.fallbacks.length ? `${slot.model} (fallback: ${slot.fallbacks.join(", ")})` : slot.model,
