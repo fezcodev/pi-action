@@ -53,7 +53,7 @@ The example's job runs on same-repo, human-authored PRs only, reruns when a PR i
 cancels a superseded run. To share one review setup across an organization's repos, wrap this job
 in a reusable workflow in a repository of your own and keep your defaults there.
 
-- **Models:** `cpa/gpt-6.2-sol`, falling back to `cpa/claude-opus-5-6` on quota exhaustion or an
+- **Models:** `cpa/gpt-6.3-astra`, falling back to `cpa/claude-opus-5-6` on quota exhaustion or an
   unavailable model, with `thinking: medium`. Out of quota on both posts nothing and exits 0.
 - **The agent never writes to GitHub, or to disk.** The action prefetches the PR's metadata, diff,
   earlier reviews and conversation comments into files; the agent reads those and the checkout with
@@ -142,7 +142,7 @@ version. Use one review workflow per identity and PR; switching bots starts new 
 ## PR review fusion
 
 `fezcodev/pi-action/pr-review-fusion@v1` runs multiple gateway models in parallel (default
-`cpa/claude-opus-5-6` and `cpa/gpt-6.2-sol` at `thinking: medium`, each falling back to the other
+`cpa/claude-opus-5-6` and `cpa/gpt-6.3-astra` at `thinking: medium`, each falling back to the other
 on quota cooldown via `|` per-slot fallbacks) in separate read-only sessions on one runner, then
 synthesizes their findings into a single review. Copy
 [`examples/workflows/pi-review-fusion.yml`](examples/workflows/pi-review-fusion.yml) into
@@ -169,7 +169,7 @@ synthesizes their findings into a single review. Copy
   or an attempted approval replacing an invalid change request, stops publication. A malformed
   verifier answer gets the same bounded retry on the same candidates without re-running reviewers.
 - **Skeptical verifier synthesis:** when 2+ reviewers survive and at least one raises a
-  blocker, `judge-model` (default `cpa/claude-opus-5-6`, falling back to `cpa/gpt-6.2-sol`)
+  blocker, `judge-model` (default `cpa/claude-opus-5-6`, falling back to `cpa/gpt-6.3-astra`)
   verifies the anonymized reports against the checkout using the same evidence threshold for
   single-reviewer and consensus findings. If the judge exhausts quota, respect
   `on-rate-limit` rather than publishing one incomplete candidate.
@@ -311,7 +311,7 @@ recorded in [`app-manifest.yml`](app-manifest.yml).
 - uses: fezcodev/pi-action@v1
   with:
     model: cpa/claude-opus-5-6
-    fallback-models: cpa/gpt-6.2-sol
+    fallback-models: cpa/gpt-6.3-astra
     # ...
 ```
 
@@ -335,7 +335,7 @@ The action walks the chain `model`, then `fallback-models` in order:
 Fallback restarts the task from scratch on the next model; it does not continue the previous model's
 partial run. Keep posting as the skill's last step so a run that dies before it leaves nothing to
 duplicate. `timeout-minutes` is one budget for all attempts, `max-turns` applies per attempt, and the
-step summary lists what happened to each model. Each attempt's agent sees its bare model id as `PI_MODEL_ID` (e.g. `gpt-6.2-sol`), so a
+step summary lists what happened to each model. Each attempt's agent sees its bare model id as `PI_MODEL_ID` (e.g. `gpt-6.3-astra`), so a
 skill can sign its output with the model that actually answered:
 `*Automated review by Pi - $PI_MODEL_ID*`. The same skill and tools work across Claude
 (`anthropic-messages`) and GPT (`openai-responses`) models; expect somewhat different output.

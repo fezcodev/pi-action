@@ -13,7 +13,7 @@ test("real review runner inlines the contract and uses exactly one tool-free for
   const provider = path.join(dir, "node_modules/@hank-warren/pi-cliproxyapi-provider");
   mkdirSync(provider, { recursive: true });
   writeFileSync(path.join(provider, "index.ts"), "");
-  writeFileSync(path.join(dir, "offline.mjs"), `globalThis.fetch=async()=>Response.json({data:[{id:'gpt-6.2-sol'}]});`);
+  writeFileSync(path.join(dir, "offline.mjs"), `globalThis.fetch=async()=>Response.json({data:[{id:'gpt-6.3-astra'}]});`);
   writeFileSync(
     path.join(dir, "pi"),
     `#!${process.execPath}
@@ -42,7 +42,7 @@ for(const event of [{type:'turn_start'},{type:'message_end',message:{role:'assis
         GITHUB_OUTPUT: file,
         PI_ACTION_CPA_API_KEY: "offline-fixture",
         PI_ACTION_CPA_BASE_URL: "https://example.invalid/v1",
-        PI_ACTION_MODEL: "gpt-6.2-sol",
+        PI_ACTION_MODEL: "gpt-6.3-astra",
         PI_ACTION_EXTENSION_DIR: dir,
         PI_ACTION_SKILL: dir,
         PI_ACTION_TOOLS: "read",

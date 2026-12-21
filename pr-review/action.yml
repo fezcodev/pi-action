@@ -96,7 +96,7 @@ inputs:
   model:
     description: 'Gateway model.'
     required: false
-    default: 'cpa/gpt-6.2-sol'
+    default: 'cpa/gpt-6.3-astra'
   fallback-models:
     description: 'Ordered fallback gateway models, comma- or newline-separated.'
     required: false
