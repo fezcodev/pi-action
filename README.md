@@ -53,7 +53,7 @@ The example's job runs on same-repo, human-authored PRs only, reruns when a PR i
 cancels a superseded run. To share one review setup across an organization's repos, wrap this job
 in a reusable workflow in a repository of your own and keep your defaults there.
 
-- **Models:** `cpa/gpt-6.2-sol`, falling back to `cpa/claude-opus-5-5` on quota exhaustion or an
+- **Models:** `cpa/gpt-6.2-sol`, falling back to `cpa/claude-opus-5-6` on quota exhaustion or an
   unavailable model, with `thinking: medium`. Out of quota on both posts nothing and exits 0.
 - **The agent never writes to GitHub, or to disk.** The action prefetches the PR's metadata, diff,
   earlier reviews and conversation comments into files; the agent reads those and the checkout with
@@ -142,7 +142,7 @@ version. Use one review workflow per identity and PR; switching bots starts new 
 ## PR review fusion
 
 `fezcodev/pi-action/pr-review-fusion@v1` runs multiple gateway models in parallel (default
-`cpa/claude-opus-5-5` and `cpa/gpt-6.2-sol` at `thinking: medium`, each falling back to the other
+`cpa/claude-opus-5-6` and `cpa/gpt-6.2-sol` at `thinking: medium`, each falling back to the other
 on quota cooldown via `|` per-slot fallbacks) in separate read-only sessions on one runner, then
 synthesizes their findings into a single review. Copy
 [`examples/workflows/pi-review-fusion.yml`](examples/workflows/pi-review-fusion.yml) into
@@ -169,7 +169,7 @@ synthesizes their findings into a single review. Copy
   or an attempted approval replacing an invalid change request, stops publication. A malformed
   verifier answer gets the same bounded retry on the same candidates without re-running reviewers.
 - **Skeptical verifier synthesis:** when 2+ reviewers survive and at least one raises a
-  blocker, `judge-model` (default `cpa/claude-opus-5-5`, falling back to `cpa/gpt-6.2-sol`)
+  blocker, `judge-model` (default `cpa/claude-opus-5-6`, falling back to `cpa/gpt-6.2-sol`)
   verifies the anonymized reports against the checkout using the same evidence threshold for
   single-reviewer and consensus findings. If the judge exhausts quota, respect
   `on-rate-limit` rather than publishing one incomplete candidate.
@@ -248,7 +248,7 @@ the runner writes.
 | `prompt-file` | — | Path to a file containing the prompt. |
 | `skill` | — | Skill file or directory, **one path per line**. Ambient discovery is off; only these load. |
 | `append-system-prompt` | — | Text appended to the system prompt. |
-| `model` | `cpa/claude-opus-5-5` | Gateway model, `cpa/<id>`. |
+| `model` | `cpa/claude-opus-5-6` | Gateway model, `cpa/<id>`. |
 | `fallback-models` | — | Ordered fallback models, comma- or newline-separated. See [Model fallback](#model-fallback). |
 | `thinking` | — | `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`. |
 | `message-threads` | `false` | `true` sends Claude turns as Anthropic message threads (only new messages per request). Needs CLIProxyAPI v8.0.76+. Needs `pi-cliproxyapi-provider` 0.6.0+. A checkout's `.pi/settings.json` `pi-cliproxyapi-provider.messageThreads` overrides it. If the provider rejects its settings, the step fails with its reason. |
@@ -310,7 +310,7 @@ recorded in [`app-manifest.yml`](app-manifest.yml).
 ```yaml
 - uses: fezcodev/pi-action@v1
   with:
-    model: cpa/claude-opus-5-5
+    model: cpa/claude-opus-5-6
     fallback-models: cpa/gpt-6.2-sol
     # ...
 ```

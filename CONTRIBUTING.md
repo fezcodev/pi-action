@@ -23,7 +23,7 @@ The smoke test (`smoke.yml`) is manual because it spends gateway quota. Run it f
 
 ```bash
 gh workflow run smoke.yml --ref <branch> -f model=cpa/gpt-6.2-sol
-gh workflow run smoke.yml --ref <branch> -f model=cpa/claude-opus-5-5 -f message-threads=true
+gh workflow run smoke.yml --ref <branch> -f model=cpa/claude-opus-5-6 -f message-threads=true
 gh workflow run smoke.yml --ref <branch> -f model=cpa/gpt-6.2-sol -f use-github-token=true
 ```
 

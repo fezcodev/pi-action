@@ -67,7 +67,7 @@ inputs:
   model:
     description: 'Gateway model.'
     required: false
-    default: 'cpa/claude-opus-5-5'
+    default: 'cpa/claude-opus-5-6'
   fallback-models:
     description: 'Ordered fallback gateway models.'
     required: false

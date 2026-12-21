@@ -100,7 +100,7 @@ inputs:
   fallback-models:
     description: 'Ordered fallback gateway models, comma- or newline-separated.'
     required: false
-    default: 'cpa/claude-opus-5-5'
+    default: 'cpa/claude-opus-5-6'
   thinking:
     description: 'Thinking level.'
     required: false

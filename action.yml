@@ -29,9 +29,9 @@ inputs:
 
   # ---- Model and limits ----------------------------------------------------
   model:
-    description: 'cpa/<model-id> served by the gateway, e.g. cpa/claude-opus-5-5.'
+    description: 'cpa/<model-id> served by the gateway, e.g. cpa/claude-opus-5-6.'
     required: false
-    default: 'cpa/claude-opus-5-5'
+    default: 'cpa/claude-opus-5-6'
   fallback-models:
     description: >-
       Ordered gateway models to fall back to, comma- or newline-separated, e.g.
