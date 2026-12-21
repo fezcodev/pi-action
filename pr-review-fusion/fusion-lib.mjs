@@ -125,7 +125,7 @@ export function parseGithubOutput(text) {
 
 /**
  * Parse parallel reviewer slots from comma- or newline-separated entries.
- * Each slot may list `|`-separated fallback models (e.g. `cpa/claude-opus-5-5 | cpa/gpt-6.2-sol`).
+ * Each slot may list `|`-separated fallback models (e.g. `cpa/claude-opus-5-6 | cpa/gpt-6.3-astra`).
  */
 export function parseModelSlots(raw, inputName = "models") {
   const entries = String(raw ?? "")

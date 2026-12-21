@@ -127,7 +127,7 @@ function normalizeModel(raw, inputName) {
 const modelIdOf = (model) => model.slice(PROVIDER_NAME.length + 1);
 
 // Ordered and de-duplicated: the primary model first, then fallbacks as given.
-const primaryModel = normalizeModel(input("PI_ACTION_MODEL") || `${PROVIDER_NAME}/claude-opus-5-5`, "model");
+const primaryModel = normalizeModel(input("PI_ACTION_MODEL") || `${PROVIDER_NAME}/claude-opus-5-6`, "model");
 const fallbackModels = input("PI_ACTION_FALLBACK_MODELS")
   .split(/[\s,]+/)
   .filter(Boolean)

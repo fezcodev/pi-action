@@ -27,14 +27,14 @@ test("reviewer budgets preserve runner defaults for blank action inputs", () => 
 });
 
 test("parseModels normalizes, deduplicates, and rejects invalid gateway models", () => {
-  assert.deepEqual(parseModels("gpt-6.2-sol, cpa/claude-opus-5-5\ncpa/gpt-6.2-sol"), [
-    "cpa/gpt-6.2-sol",
-    "cpa/claude-opus-5-5",
+  assert.deepEqual(parseModels("gpt-6.3-astra, cpa/claude-opus-5-6\ncpa/gpt-6.3-astra"), [
+    "cpa/gpt-6.3-astra",
+    "cpa/claude-opus-5-6",
   ]);
   assert.deepEqual(parseModels("", "judge-fallback-models", { required: false }), []);
   assert.throws(() => parseModels("  ", "models"), /at least one gateway model/);
-  assert.throws(() => parseModels("openai/gpt-6.2-sol", "models"), /gateway models/);
-  assert.throws(() => parseModels("cpa/claude-opus-5-5[1m]", "models"), /bracketed context selector/);
+  assert.throws(() => parseModels("openai/gpt-6.3-astra", "models"), /gateway models/);
+  assert.throws(() => parseModels("cpa/claude-opus-5-6[1m]", "models"), /bracketed context selector/);
   assert.throws(() => normalizeGatewayModel("cpa/", "judge-model"), /no model id/);
 });
 
@@ -90,43 +90,43 @@ test("parseGithubOutput handles both key=value and multiline heredoc entries", (
 
 test("parseModelSlots parses per-slot fallback chains and rejects empty or invalid entries", () => {
   assert.deepEqual(
-    parseModelSlots("cpa/claude-opus-5-5 | cpa/gpt-6.2-sol\ncpa/gpt-6.2-sol | cpa/claude-opus-5-5 | cpa/gpt-6.2-sol"),
+    parseModelSlots("cpa/claude-opus-5-6 | cpa/gpt-6.3-astra\ncpa/gpt-6.3-astra | cpa/claude-opus-5-6 | cpa/gpt-6.3-astra"),
     [
-      { model: "cpa/claude-opus-5-5", fallbacks: ["cpa/gpt-6.2-sol"] },
-      { model: "cpa/gpt-6.2-sol", fallbacks: ["cpa/claude-opus-5-5"] },
+      { model: "cpa/claude-opus-5-6", fallbacks: ["cpa/gpt-6.3-astra"] },
+      { model: "cpa/gpt-6.3-astra", fallbacks: ["cpa/claude-opus-5-6"] },
     ],
   );
-  assert.deepEqual(parseModelSlots("gpt-6.2-sol, claude-opus-5-5"), [
-    { model: "cpa/gpt-6.2-sol", fallbacks: [] },
-    { model: "cpa/claude-opus-5-5", fallbacks: [] },
+  assert.deepEqual(parseModelSlots("gpt-6.3-astra, claude-opus-5-6"), [
+    { model: "cpa/gpt-6.3-astra", fallbacks: [] },
+    { model: "cpa/claude-opus-5-6", fallbacks: [] },
   ]);
-  assert.throws(() => parseModelSlots("cpa/claude-opus-5-5 | "), /empty fallback/);
+  assert.throws(() => parseModelSlots("cpa/claude-opus-5-6 | "), /empty fallback/);
   assert.throws(() => parseModelSlots("  "), /at least one gateway model/);
-  assert.throws(() => parseModelSlots("cpa/claude-opus-5-5 | openai/gpt-6.2-sol"), /gateway models/);
+  assert.throws(() => parseModelSlots("cpa/claude-opus-5-6 | openai/gpt-6.3-astra"), /gateway models/);
 });
 
 test("formatModelLabel joins distinct models, collapses repeated fallback models, and appends a distinct judge", () => {
-  assert.equal(stripProviderPrefix("cpa/gpt-6.2-sol"), "gpt-6.2-sol");
-  assert.equal(formatModelLabel(["cpa/claude-opus-5-5", "cpa/gpt-6.2-sol"], "cpa/claude-opus-5-5"), "claude-opus-5-5 + gpt-6.2-sol");
-  assert.equal(formatModelLabel(["cpa/claude-opus-5-5", "cpa/claude-opus-5-5"], "cpa/claude-opus-5-5"), "claude-opus-5-5 ×2");
+  assert.equal(stripProviderPrefix("cpa/gpt-6.3-astra"), "gpt-6.3-astra");
+  assert.equal(formatModelLabel(["cpa/claude-opus-5-6", "cpa/gpt-6.3-astra"], "cpa/claude-opus-5-6"), "claude-opus-5-6 + gpt-6.3-astra");
+  assert.equal(formatModelLabel(["cpa/claude-opus-5-6", "cpa/claude-opus-5-6"], "cpa/claude-opus-5-6"), "claude-opus-5-6 ×2");
   assert.equal(
-    formatModelLabel(["cpa/claude-opus-5-5", "cpa/claude-opus-5-5"], "cpa/gpt-6.2-sol"),
-    "claude-opus-5-5 ×2 -> gpt-6.2-sol",
+    formatModelLabel(["cpa/claude-opus-5-6", "cpa/claude-opus-5-6"], "cpa/gpt-6.3-astra"),
+    "claude-opus-5-6 ×2 -> gpt-6.3-astra",
   );
   assert.equal(
-    formatModelLabel(["cpa/gpt-6.2-sol", "cpa/claude-opus-5-5"], "cpa/gemini-3-pro"),
-    "gpt-6.2-sol + claude-opus-5-5 -> gemini-3-pro",
+    formatModelLabel(["cpa/gpt-6.3-astra", "cpa/claude-opus-5-6"], "cpa/gemini-3-pro"),
+    "gpt-6.3-astra + claude-opus-5-6 -> gemini-3-pro",
   );
-  assert.equal(formatModelLabel(["cpa/gpt-6.2-sol"], "cpa/claude-opus-5-5"), "gpt-6.2-sol");
+  assert.equal(formatModelLabel(["cpa/gpt-6.3-astra"], "cpa/claude-opus-5-6"), "gpt-6.3-astra");
 });
 
 test("decideFusionOutcome short-circuits cleanly on unanimous approvals, single survivor, and all-rate-limited", () => {
-  const cleanA = { slot: "A", requestedModel: "cpa/gpt-6.2-sol", status: "ok", verdict: "approve", report: "" };
-  const cleanB = { slot: "B", requestedModel: "cpa/claude-opus-5-5", status: "ok", verdict: "approve", report: "  " };
-  const blockB = { slot: "B", requestedModel: "cpa/claude-opus-5-5", status: "ok", verdict: "request-changes", report: "1. bug" };
-  const rlA = { slot: "A", requestedModel: "cpa/gpt-6.2-sol", status: "rate-limited", error: "quota" };
-  const rlB = { slot: "B", requestedModel: "cpa/claude-opus-5-5", status: "rate-limited", error: "quota" };
-  const failB = { slot: "B", requestedModel: "cpa/claude-opus-5-5", status: "failed", error: "boom" };
+  const cleanA = { slot: "A", requestedModel: "cpa/gpt-6.3-astra", status: "ok", verdict: "approve", report: "" };
+  const cleanB = { slot: "B", requestedModel: "cpa/claude-opus-5-6", status: "ok", verdict: "approve", report: "  " };
+  const blockB = { slot: "B", requestedModel: "cpa/claude-opus-5-6", status: "ok", verdict: "request-changes", report: "1. bug" };
+  const rlA = { slot: "A", requestedModel: "cpa/gpt-6.3-astra", status: "rate-limited", error: "quota" };
+  const rlB = { slot: "B", requestedModel: "cpa/claude-opus-5-6", status: "rate-limited", error: "quota" };
+  const failB = { slot: "B", requestedModel: "cpa/claude-opus-5-6", status: "failed", error: "boom" };
 
   assert.equal(decideFusionOutcome([cleanA, cleanB]).action, "short-circuit-approve");
   assert.equal(decideFusionOutcome([cleanA, blockB]).action, "synthesize");
@@ -142,9 +142,9 @@ test("fusion.mjs --validate accepts valid model config and rejects invalid model
   const ok = spawnSync(process.execPath, [script, "--validate"], {
     env: {
       ...process.env,
-      PI_FUSION_MODELS: "cpa/gpt-6.2-sol\ncpa/claude-opus-5-5",
-      PI_FUSION_JUDGE_MODEL: "cpa/claude-opus-5-5",
-      PI_FUSION_JUDGE_FALLBACK_MODELS: "cpa/gpt-6.2-sol",
+      PI_FUSION_MODELS: "cpa/gpt-6.3-astra\ncpa/claude-opus-5-6",
+      PI_FUSION_JUDGE_MODEL: "cpa/claude-opus-5-6",
+      PI_FUSION_JUDGE_FALLBACK_MODELS: "cpa/gpt-6.3-astra",
     },
     encoding: "utf8",
   });
@@ -153,8 +153,8 @@ test("fusion.mjs --validate accepts valid model config and rejects invalid model
   const bad = spawnSync(process.execPath, [script, "--validate"], {
     env: {
       ...process.env,
-      PI_FUSION_MODELS: "openai/gpt-6.2-sol",
-      PI_FUSION_JUDGE_MODEL: "cpa/claude-opus-5-5",
+      PI_FUSION_MODELS: "openai/gpt-6.3-astra",
+      PI_FUSION_JUDGE_MODEL: "cpa/claude-opus-5-6",
     },
     encoding: "utf8",
   });

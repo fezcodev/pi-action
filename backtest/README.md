@@ -37,7 +37,7 @@ containing the provider's `node_modules`), `PI_ACTION_CPA_BASE_URL` and `PI_ACTI
 in the environment. `--models` accepts the action's slot syntax. `--cap` sets the round cap.
 Use `--judge-model MODEL` with `--live` to pin the verifier without judge fallbacks. This leaves
 reviewer slots untouched. Each row reports `judgeUsed` separately (null if synthesis was skipped).
-The default verifier is claude-opus-5-5 with gpt-6.2-sol fallback.
+The default verifier is claude-opus-5-6 with gpt-6.3-astra fallback.
 
 Only use trusted repositories on an isolated runner with no other sensitive files or credentials.
 The model has read tools, not a filesystem sandbox. Each round uses a temporary `git archive`
@@ -56,8 +56,8 @@ Run the same live command twice, changing only the judge, checkpoint and archive
 # Use a new directory outside the checkout; these files contain review text and historical state.
 pair=$(mktemp -d)
 args=(--live --github-descriptions --fixture backtest/fixtures/20.json --checkout ../computer-use-bridge)
-node backtest/cli.mjs "${args[@]}" --judge-model claude-opus-5-5 --save-candidates "$pair/input" --checkpoint "$pair/a.json"
-node backtest/cli.mjs "${args[@]}" --judge-model gpt-6.2-sol --from-candidates "$pair/input" --checkpoint "$pair/b.json"
+node backtest/cli.mjs "${args[@]}" --judge-model claude-opus-5-6 --save-candidates "$pair/input" --checkpoint "$pair/a.json"
+node backtest/cli.mjs "${args[@]}" --judge-model gpt-6.3-astra --from-candidates "$pair/input" --checkpoint "$pair/b.json"
 ```
 
 Only reuse trusted archives. Each snapshot pins reviewer outputs and **prior** review history;
@@ -76,7 +76,7 @@ For example, after capturing the inputs above:
 
 ```bash
 node backtest/cli.mjs "${args[@]}" --from-candidates "$pair/input" --verify-findings \
-  --judge-model claude-opus-5-5 --checkpoint "$pair/claims.json"
+  --judge-model claude-opus-5-6 --checkpoint "$pair/claims.json"
 ```
 
 For a trusted archive captured at an earlier revision of this engine, add `--candidate-revision`

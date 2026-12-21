@@ -96,21 +96,21 @@ inputs:
   models:
     description: >-
       Gateway models to run in parallel, comma- or newline-separated. Each slot may list `|`-separated
-      fallback models (e.g. `cpa/claude-opus-5-5 | cpa/gpt-6.2-sol`) so a slot falls back when its
+      fallback models (e.g. `cpa/claude-opus-5-6 | cpa/gpt-6.3-astra`) so a slot falls back when its
       primary model hits quota cooldown or is unavailable. Use distinct model lineages so blind spots
       decorrelate.
     required: false
     default: |
-      cpa/claude-opus-5-5 | cpa/gpt-6.2-sol
-      cpa/gpt-6.2-sol | cpa/claude-opus-5-5
+      cpa/claude-opus-5-6 | cpa/gpt-6.3-astra
+      cpa/gpt-6.3-astra | cpa/claude-opus-5-6
   judge-model:
     description: 'Gateway model for the skeptical synthesizer pass when 2+ reviewers produce findings.'
     required: false
-    default: 'cpa/claude-opus-5-5'
+    default: 'cpa/claude-opus-5-6'
   judge-fallback-models:
     description: 'Ordered fallback gateway models for the synthesizer pass, comma- or newline-separated.'
     required: false
-    default: 'cpa/gpt-6.2-sol'
+    default: 'cpa/gpt-6.3-astra'
   thinking:
     description: 'Thinking level for each parallel reviewer.'
     required: false
@@ -183,7 +183,7 @@ outputs:
     description: 'URL of the posted or retained review.'
     value: ${{ steps.apply.outputs.review-url }}
   model-used:
-    description: 'Formatted model label for the posted review (e.g. gpt-6.2-sol + claude-opus-5-5).'
+    description: 'Formatted model label for the posted review (e.g. gpt-6.3-astra + claude-opus-5-6).'
     value: ${{ steps.pi.outputs.model-used }}
   models-used:
     description: 'Comma-separated list of reviewer models that succeeded.'
