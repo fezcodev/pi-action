@@ -93,6 +93,14 @@ inputs:
     description: 'Run the reviewers and synthesizer but post nothing; the planned review goes to the step summary.'
     required: false
     default: 'false'
+  strategy:
+    description: 'classic (default), or behavioral for budgeted read-only investigations on initial reviews. Follow-ups retain the classic lifecycle.'
+    required: false
+    default: 'classic'
+  max-advisories:
+    description: 'Maximum corroborated, non-blocking notes on an initial behavioral review (0–2). Does not limit blockers.'
+    required: false
+    default: '2'
   models:
     description: >-
       Gateway models to run in parallel, comma- or newline-separated. Each slot may list `|`-separated
@@ -138,7 +146,7 @@ inputs:
     required: false
     default: '40'
   judge-max-turns:
-    description: 'Assistant turn cap for the synthesizer pass.'
+    description: 'Turn cap for synthesis. Behavioral reviews share this across grouping, verification and targeted correction.'
     required: false
     default: '25'
   timeout-minutes:
@@ -149,7 +157,7 @@ inputs:
     required: false
     default: '20'
   on-rate-limit:
-    description: '`skip` (default) posts nothing and exits 0 when all reviewers or the required verifier exhaust quota; `fail` fails the step.'
+    description: '`skip` (default) posts nothing and exits 0 when all classic reviewers or any required stage exhausts quota; `fail` fails the step.'
     required: false
     default: 'skip'
   pi-version:
@@ -224,6 +232,8 @@ runs:
         TOOLS: ${{ inputs.tools }}
         PI_INSTRUCTIONS_FILE: ${{ inputs.instructions-file }}
         PI_ROUND_CAP: ${{ inputs.round-cap }}
+        PI_FUSION_STRATEGY: ${{ inputs.strategy }}
+        PI_FUSION_MAX_ADVISORIES: ${{ inputs.max-advisories }}
         PI_FUSION_MODELS: ${{ inputs.models }}
         PI_FUSION_JUDGE_MODEL: ${{ inputs.judge-model }}
         PI_FUSION_JUDGE_FALLBACK_MODELS: ${{ inputs.judge-fallback-models }}
@@ -381,6 +391,8 @@ runs:
         PI_ACTION_GH_TOKEN: ${{ contains(inputs.tools, 'bash') && steps.read-token.outputs.token || '' }}
         PI_ACTION_BOT_LOGIN: ''
         PI_ACTION_BOT_EMAIL: ''
+        PI_FUSION_STRATEGY: ${{ inputs.strategy }}
+        PI_FUSION_MAX_ADVISORIES: ${{ inputs.max-advisories }}
         PI_FUSION_MODELS: ${{ inputs.models }}
         PI_FUSION_JUDGE_MODEL: ${{ inputs.judge-model }}
         PI_FUSION_JUDGE_FALLBACK_MODELS: ${{ inputs.judge-fallback-models }}
@@ -421,6 +433,7 @@ runs:
         PI_PR: ${{ inputs.pr-number }}
         PI_CONTEXT_DIR: ${{ steps.gate.outputs.in }}
         PI_RESULT: ${{ steps.pi.outputs.result }}
+        PI_FUSION_ADVISORIES: ${{ steps.pi.outputs.advisories }}
         PI_GUARDED_SECRETS: |
           ${{ inputs.cliproxyapi-api-key }}
           ${{ steps.read-token.outputs.token }}

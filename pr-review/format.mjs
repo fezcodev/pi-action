@@ -6,7 +6,18 @@ export const reviewPrompt = (prompt) =>
   `${prompt}\n\nMandatory final answer contract (overrides repository output formatting):\n${contract}`;
 
 export function decodeReport(report) {
-  return JSON.parse(report.replace(/^```(?:json)?\s*\n/i, "").replace(/\n```$/, ""));
+  const trimmed = report.trim();
+  const direct = trimmed.replace(/^```(?:json)?\s*\n/i, "").replace(/\n```$/, "");
+  try {
+    return JSON.parse(direct);
+  } catch (err) {
+    // Allow a single fenced JSON object after brief prose, never multiple or conflicting objects.
+    const fences = [...trimmed.matchAll(/^```(?:json)?[ \t]*\r?\n([\s\S]*?)\r?\n```[ \t]*$/gim)];
+    if (fences.length !== 1) throw err;
+    const outside = trimmed.slice(0, fences[0].index) + trimmed.slice(fences[0].index + fences[0][0].length);
+    if (/[{}]/.test(outside)) throw err;
+    return JSON.parse(fences[0][1]);
+  }
 }
 
 // Only repair serialization, never a missing verdict, a valid-but-incomplete decision or a failed review.

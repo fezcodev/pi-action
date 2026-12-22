@@ -170,7 +170,7 @@ export function assess(result, history, files) {
   return { open, next, verdict, step, fixed };
 }
 
-export function publication({ history, pr, files, result, mode, partial, repo, model, server = "https://github.com" }) {
+export function publication({ history, pr, files, result, mode, partial, repo, model, advisories = [], server = "https://github.com" }) {
   const assessed = assess(result, history, files);
   const { open, next, verdict } = assessed;
   const previous = history.previous;
@@ -227,6 +227,18 @@ export function publication({ history, pr, files, result, mode, partial, repo, m
     ]
       .filter(Boolean)
       .join("\n\n");
+  }
+  // Notes never enter the checkpoint, verdict, or dismissal numbering.
+  if (!Array.isArray(advisories) || advisories.length > 2) throw Error("Invalid advisory list");
+  if (!partial && !previous && advisories.length) {
+    const notes = advisories.map(({ path, line: number, text }) => {
+      if (!files.some((f) => f.filename === path) || !Number.isSafeInteger(number) || number < 1)
+        throw Error("Invalid advisory location");
+      const plain = line(text, 240).replace(/[\\`*_~[\]<>@!|]/g, "\\$&");
+      const location = line(path, 500).replaceAll("`", "′");
+      return `- \`${location}:${number}\` — ${plain}`;
+    });
+    visible += "\n\n**Non-blocking**\n\n" + notes.join("\n");
   }
   const body = `${visible}\n\n${footer("Automated review", model)}\n${REVIEW_MARKER}\n${metadata}\n`;
   if (body.length > 65000) throw Error("Review too large to publish safely");
