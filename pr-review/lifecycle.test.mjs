@@ -257,7 +257,7 @@ test("a rare blocker stops blocking in round two; later wording cannot move a fi
   ];
   const second = plan(next, result(relabeled), { pr: pushed });
   assert.deepEqual(second.state.open.map((f) => f.id), [1]);
-  assert.deepEqual(second.deferred.map((f) => f.key), ["rare"]);
+  assert.deepEqual(second.deferred.map((f) => [f.id, f.key]), [[2, "rare"]]);
   assert.doesNotMatch(second.visible, /same moment|2\. Cache/);
   const third = plan(history(store(second), [], pr), result([{ ...rare, conditions: [] }], [1]));
   assert.equal(third.visible, "✅ No blocking issues.");
@@ -290,7 +290,8 @@ test("a second blocker in a file, or one in code added after a block, asks for r
 
 test("growth of product code since the first review stops a blocked PR, not an approved one", () => {
   const sized = (additions) => [
-    { filename: one.path, additions: additions - 2 },
+    { filename: one.path, additions: additions - 3 },
+    { filename: "src/file-lock.ts", additions: 1 },
     { filename: "skills/x/SKILL.md", additions: 2 },
     ...["test/x.js", "src/x.test.ts", "docs/a.md", "README.md", "package-lock.json", "AppTests/B.swift"].map((filename) => ({
       filename,

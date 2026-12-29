@@ -204,7 +204,7 @@ const NOT_PRODUCT = [
   /([._-](test|spec)s?|Tests?)\.\w+$|(^|\/)test_[^/]+$/,
   // Skills and prompts are product, not documentation.
   /(^|\/)docs?\/|^(?!(.*\/)?(skills?|prompts?)\/).*\.(md|mdx|rst|txt)$|(^|\/)(LICENSE|NOTICE)$/,
-  /(^|\/)(dist|vendor|generated|__snapshots__)\/|\.(lock|snap|map|svg)$|[.-]lock\.\w+$|\.(min|generated|gen)\.\w+$|\.pbxproj$/,
+  /(^|\/)(dist|vendor|generated|__snapshots__)\/|\.(lock|snap|map|svg)$|[.-]lock\.(json|ya?ml)$|\.(min|generated|gen)\.\w+$|\.pbxproj$/,
 ];
 
 /** Added lines of product code: without tests, docs and generated files. */

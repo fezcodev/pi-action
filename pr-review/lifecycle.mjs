@@ -191,7 +191,7 @@ export function assess(result, history, files) {
         ...facts(retain && prior.conditions ? prior : item),
       };
       if (known.has(key) || !blocks(finding, history.round)) {
-        deferred.push(finding);
+        deferred.push(retain ? { id: prior.id, ...finding } : finding);
         return null;
       }
       return { id: retain ? prior.id : next++, ...finding };
