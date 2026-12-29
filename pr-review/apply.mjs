@@ -49,7 +49,7 @@ summary(`Verdict: **${plan.verdict}** · event: \`${plan.event}\`\n`);
 
 summary(
   "Scope: " +
-    history.scope +
+    (history.settled ? "none, only what was settled" : history.scope) +
     " · round " +
     history.round +
     " · " +

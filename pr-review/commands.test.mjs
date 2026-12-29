@@ -48,10 +48,10 @@ test("command example trims and anchors commands, pins the test merge and keeps 
   assert.ok(workflow.includes("contains(github.event.comment.body, '@pi')"));
   assert.ok(workflow.includes("ref: ${{ needs.authorize.outputs.merge }}"));
   assert.ok(workflow.includes("head-sha: ${{ needs.authorize.outputs.head }}"));
-  for (const body of ["  @PI\tREVIEW  \r\n", "\n @Pi  dismiss 1 reason \n"]) {
+  for (const body of ["  @PI\tREVIEW  \r\n", "\n @Pi  dismiss 1 reason \n", "@pi agent declines 1: evidence"]) {
     assert.equal(command(t, body), "head=head\nbase=main\nmerge=merge\n");
   }
-  for (const body of ["> @pi review", "@pi review now", "@pi reviewer"]) {
+  for (const body of ["> @pi review", "@pi review now", "@pi reviewer", "@pi declines 1"]) {
     assert.equal(command(t, body), "");
   }
   assert.equal(command(t, "@pi review", { PARENTS: "old-base head" }), "");

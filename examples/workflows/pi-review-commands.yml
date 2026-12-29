@@ -34,6 +34,7 @@ jobs:
             const body = comment.body.trim();
             if (/^@pi[ \t]+review$/i.test(body)) console.log("review");
             else if (/^@pi[ \t]+dismiss\b/i.test(body)) console.log("dismiss");
+            else if (/^@pi[ \t]+agent[ \t]+declines\b/i.test(body)) console.log("decline");
           ')
           [[ -n "$command" ]] || exit 0
           if ! permission=$(gh api "repos/$GITHUB_REPOSITORY/collaborators/$LOGIN/permission" --jq .permission 2>&1); then

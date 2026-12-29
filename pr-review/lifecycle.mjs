@@ -217,7 +217,14 @@ export function publication({
   delta = "",
   server = "https://github.com",
 }) {
-  const assessed = assess(result, history, files);
+  if (history.settled) {
+    // Nothing was reviewed: the last review stands, without what was settled since.
+    pr = { ...pr, base_sha: history.previous.baseSha };
+    partial = false;
+  }
+  const assessed = history.settled
+    ? { open: history.open, next: history.next, verdict: history.open.length ? "request-changes" : "approve", step: "", fixed: [], deferred: [] }
+    : assess(result, history, files);
   const { open, next } = assessed;
   const verdict = open.length ? "request-changes" : "approve";
   const previous = history.previous;
@@ -242,6 +249,7 @@ export function publication({
     previous.baseSha === pr.base_sha &&
     previous.open.length === open.length &&
     open.every((f, i) => f.id === previous.open[i].id && f.path === previous.open[i].path);
+  const declined = (history.declined ?? []).filter((d) => open.some((f) => f.id === d.id));
   const step = (same && previous.step) || assessed.step;
   const event = partial && !open.length ? "COMMENT" : planReview({ verdict }, mode).event;
   const expected = { APPROVE: "APPROVED", REQUEST_CHANGES: "CHANGES_REQUESTED", COMMENT: "COMMENTED" }[event];
@@ -265,23 +273,30 @@ export function publication({
     open,
     resolutions: assessed.fixed,
     dismissed: history.dismissed,
+    declined,
     next,
     step,
     raised: [...new Set([...raised, ...open.map((f) => f.path)])],
     deferred: [...recorded.values()].slice(-40),
     first,
+    lines,
     grown,
   };
   const metadata = partial
     ? partialMarker
     : `<!-- pi-review-v1:${Buffer.from(JSON.stringify(state)).toString("base64")} -->`;
-  let visible = partial ? "⚠️ Incomplete diff. This is not an approval." : "✅ No blocking issues.";
+  const cleared = history.dismissed
+    .filter((f) => f.by === "second look")
+    .map((f) => `<sub>An agent declined finding ${f.id}, “${f.title}”, and a second look cleared it: ${f.reason}</sub>`);
+  let visible = [partial ? "⚠️ Incomplete diff. This is not an approval." : "✅ No blocking issues.", ...cleared].join("\n\n");
   if (open.length) {
     const items = open.map((f) => {
       const file = files.find((file) => file.filename === f.path);
       const sha = file.status === "removed" ? pr.base_sha : pr.head_sha;
       const link = `${server}/${repo}/blob/${sha}/${f.path.split("/").map(encodeURIComponent).join("/")}#L${f.line}`;
-      return `**${f.id}. ${f.title}**  \n[\`${f.path}:${f.line}\`](${link})\n\n${f.cause} ${f.impact} ${f.again ? REMOVE_FIRST : ""}${f.fix}`;
+      const no = declined.find((d) => d.id === f.id);
+      const waits = no ? `\n\n> An agent declined this, and it waits for the owner. ${no.judged ? "A second look kept it: " : ""}${no.reason}` : "";
+      return `**${f.id}. ${f.title}**  \n[\`${f.path}:${f.line}\`](${link})\n\n${f.cause} ${f.impact} ${f.again ? REMOVE_FIRST : ""}${f.fix}${waits}`;
     });
     visible = [
       partial ? "⚠️ Incomplete diff." : "",
@@ -291,9 +306,10 @@ export function publication({
         : "",
       step,
       ...items,
+      ...cleared,
       partial
         ? ""
-        : `<sub>Push a fix, or leave a PR comment like \`@pi dismiss ${open[0].id} Already tracked separately\` with your reason.</sub>`,
+        : `<sub>Push a fix. An agent that disagrees comments \`@pi agent declines ${open[0].id}: <evidence>\` for one second look, and never dismisses. The owner can \`@pi dismiss ${open[0].id} <reason>\`.</sub>`,
     ]
       .filter(Boolean)
       .join("\n\n");

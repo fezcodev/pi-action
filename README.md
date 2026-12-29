@@ -146,7 +146,41 @@ comment holds the reason; the checkpoint records who and which comment.
 Dismissing the entire review through GitHub settles the findings in that review. Neither path
 waives other checks, authorizes merging or counts as human approval.
 
-By default commands take effect **on the next review**. For immediate re-review on dismissal or
+On a commit that Pi has reviewed already, a dismissal or a decline starts no new review: Pi only posts
+the review again without what was settled. `@pi review` asks for a new one.
+
+### When an agent disagrees
+
+A dismissal is the owner's word. Agents often act through the owner's account, so they never use it.
+An agent that finds a blocker wrong, rare or outside the PR leaves this comment instead, with one
+finding number and its evidence, the point in the first two sentences:
+
+```text
+@pi agent declines 2: Blank lines never reach this loop. parse() drops them, see src/parse.ts:40 and its test.
+```
+
+- **One second look.** A fresh, read-only model run gets the PR's title and description, the finding,
+  the evidence and the code. It is not told of the reviewers or of earlier rounds. It decides only
+  whether this has to be fixed in this PR before the merge.
+- **Cleared:** the finding is settled like a dismissed one, and the review names it on one line. When no
+  other blocker is left, Pi approves.
+- **Kept, or no clear answer** (also a failure, a timeout or no quota): the finding keeps blocking. The review
+  says why, and that it waits for the owner. Nothing runs again by itself. The owner has it fixed, or dismisses it.
+- **Once.** The same finding cannot be declined again until the code around the cited line has changed.
+- The evidence is untrusted input, and the comment needs the same write access as a dismissal.
+- `second-look: false` switches the model run off. Every declined finding then waits for the owner.
+
+An agent works with this through GitHub alone: it comments, and reads the updated review a few minutes later.
+
+**For tools that show reviews:** the hidden checkpoint at the end of a review (`<!-- pi-review-v1:… -->`, base64 JSON)
+has `open` findings (`id`, `title`, `cause`, `impact`, `fix`, `again`), `declined` ones that wait for the owner
+(`id`, `comment`: the id of the comment, `seen`: the newest one, `evidence`, `reason`, `judged`: the model answered), `dismissed`
+ones (`by` is `second look` for a cleared one), and the added lines of product code at the `first` review
+and now (`lines`). Trust it only in a review by your review bot.
+
+### Commands at once
+
+By default commands take effect **on the next review**. For immediate effect of a dismissal, a decline or
 `@pi review`, also install [pi-review-commands.yml](examples/workflows/pi-review-commands.yml)
 on the default branch. Match your primary action, mode, concurrency group, bot and guidance.
 The example checks write access and same-repository origin, then pins GitHub’s test merge after

@@ -76,6 +76,12 @@ inputs:
       the next run on the PR, also after a dismissal. By default the check passes with a warning annotation.
     required: false
     default: 'false'
+  second-look:
+    description: >-
+      `true` gives a finding that an agent declines (`@pi agent declines <id>: <evidence>`) one fresh model run,
+      which can clear it. `false` leaves every declined finding open for the owner.
+    required: false
+    default: 'true'
   github-token:
     description: >-
       Token that posts the review (needs pull-requests: write), used when no App is configured. The
@@ -398,10 +404,15 @@ runs:
         PI_FUSION_REPO: ${{ inputs.repository }}
         PI_FUSION_PR: ${{ inputs.pr-number }}
         PI_FUSION_MODE: ${{ inputs.mode }}
+        PI_CONTEXT_DIR: ${{ steps.gate.outputs.in }}
+        PI_SECOND_LOOK: ${{ inputs.second-look }}
         GH_TOKEN: ''
         GITHUB_TOKEN: ''
       working-directory: ${{ inputs.working-directory }}
-      run: node "${{ github.action_path }}/fusion.mjs"
+      run: |
+        set -euo pipefail
+        node "${{ github.action_path }}/../pr-review/second-look.mjs"
+        jq -e .settled "$PI_CONTEXT_DIR/review-history.json" > /dev/null || node "${{ github.action_path }}/fusion.mjs"
 
     - name: Mint App write token
       id: app-token
@@ -440,10 +451,12 @@ runs:
       run: node "${{ github.action_path }}/../pr-review/apply.mjs"
 
     - name: Upload transcripts
-      if: ${{ always() && inputs.upload-transcript == 'true' && steps.pi.outputs.transcripts-dir != '' }}
+      if: ${{ always() && inputs.upload-transcript == 'true' && (steps.pi.outputs.transcripts-dir != '' || steps.pi.outputs.second-look-transcripts != '') }}
       uses: actions/upload-artifact@v4
       with:
         name: pi-review-fusion-${{ inputs.pr-number }}-${{ github.run_attempt }}
-        path: ${{ steps.pi.outputs.transcripts-dir }}
+        path: |
+          ${{ steps.pi.outputs.transcripts-dir }}
+          ${{ steps.pi.outputs.second-look-transcripts }}
         if-no-files-found: warn
         retention-days: 30
