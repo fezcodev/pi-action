@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { newDeclines, parseDecline, parseLook } from "./declines.mjs";
+import { newDeclines, objection, parseDecline, parseLook } from "./declines.mjs";
 import { checkpoint, parseCommand, prepareHistory, priorFindings, publication } from "./lifecycle.mjs";
 
 const bot = "pi[bot]";
@@ -32,9 +32,23 @@ test("only a new, unedited decline of an open finding by someone with write acce
 });
 
 test("only one clear decision with a reason counts", () => {
-  assert.deepEqual(parseLook("I looked.\n**DECISION:** wait\nREASON: Nobody passes null. <!-- x -->"), { clears: true, reason: "Nobody passes null.  x" });
-  assert.equal(parseLook("DECISION: fix\nREASON: It loses data.").clears, false);
+  const said = parseLook("I looked.\n**DECISION:** wait\nGROUND: `not-true`\nPROOF: `x.js:4`, y.js:7\nREASON: Nobody passes null. <!-- x -->");
+  assert.deepEqual(said, { decision: "wait", ground: "not-true", proof: [{ path: "x.js", line: 4 }, { path: "y.js", line: 7 }], reason: "Nobody passes null.  x" });
+  assert.deepEqual(parseLook("DECISION: fix\nREASON: It loses data."), { decision: "fix", reason: "It loses data." });
   for (const text of ["", undefined, "DECISION: unclear\nREASON: Hm.", "DECISION: wait", "DECISION: wait\nDECISION: fix\nREASON: Both.", "DECISION: fix, wait or unclear\nREASON: …"]) assert.equal(parseLook(text), undefined);
+});
+
+test("the code decides whether a ground clears", () => {
+  const code = { textOf: (file) => (file === "x.js" ? "old\n\nnew" : ""), added: new Set(["x.js:3"]) };
+  const facts = { conditions: [{ kind: "timing", what: "Two at once." }], consequence: "other" };
+  const why = (ground, where, over = {}) => objection({ ground, proof: where.map(([path, line]) => ({ path, line })) }, { ...facts, ...over }, code);
+  for (const ground of ["not-true", "rare", "outside"]) assert.equal(why(ground, [["x.js", 1]]), undefined, ground);
+  for (const where of [[], [["x.js", 2]], [["x.js", 9]], [["gone.js", 1]], [["../x.js", 1]], [["/x.js", 1]]]) assert.match(why("not-true", where), /nothing that proves it/);
+  assert.match(why(undefined, [["x.js", 1]]), /nothing that proves it/);
+  assert.match(why("outside", [["x.js", 3]]), /new in this pull request/);
+  for (const conditions of [[], undefined]) assert.match(why("rare", [["x.js", 1]], { conditions }), /no bad luck/);
+  assert.equal(why("not-true", [["x.js", 1]], { conditions: [] }), undefined);
+  for (const consequence of ["data-loss", "security", "wrong-action", undefined]) assert.match(why("rare", [["x.js", 1]], { consequence }), /serious/);
 });
 
 /** Runs the real script with a stand-in for the model, on a review with two open findings. */
@@ -86,7 +100,7 @@ setOutput("result", process.env.SAYS);`
   return run;
 }
 
-const wait = "DECISION: wait\nREASON: Nobody passes null.";
+const wait = "DECISION: wait\nGROUND: not-true\nPROOF: x.js:3\nREASON: Nobody passes null.";
 const fix = "DECISION: fix\nREASON: Every import does it.";
 
 test("cleared: the finding is settled without a new review, and with the last one the block ends", (t) => {
@@ -95,7 +109,7 @@ test("cleared: the finding is settled without a new review, and with the last on
   const first = run([one], { said: wait });
   assert.equal(first.prompts.length, 1);
   assert.match(first.prompts[0], /"title": "Count records"[^]*"title": "Bug one"[^]*"claim_b": "It cannot happen\."/);
-  assert.doesNotMatch(first.prompts[0], /Bug two|round|reviewer|judge/i);
+  assert.doesNotMatch(first.prompts[0], /Bug two|\bround|reviewer|judge/i);
   assert.equal(first.history.settled, true);
   assert.deepEqual([first.plan.event, first.plan.state.open.map((f) => f.id)], ["REQUEST_CHANGES", [2]]);
   assert.match(first.plan.visible, /declined finding 1, “Bug one”, and a second look cleared it: Nobody passes null\./);
@@ -128,6 +142,8 @@ test("kept: the block stays, its review says why, and only changed code opens it
 for (const [name, said, env, reason] of [
   ["fails", "crash", {}, /no clear answer/],
   ["is unclear", "DECISION: unclear\nREASON: Hm.", {}, /no clear answer/],
+  ["proves nothing", wait.replace("x.js:3", "x.js:300"), {}, /would let it wait, but it pointed to nothing that proves it\. It said: Nobody passes null\./],
+  ["says rare against the review's facts", wait.replace("not-true", "rare"), {}, /the review recorded no bad luck/],
   ["is switched off", wait, { PI_SECOND_LOOK: "false" }, /switched off/],
 ]) {
   test(`a second look that ${name} leaves the block and says so`, (t) => {

@@ -1,17 +1,17 @@
 #!/usr/bin/env node
 /**
  * One fresh model run for each finding that an agent declined since the last review. It alone can clear a finding: without a
- * clear answer the finding stays open. Runs before the reviewers. When the commit was reviewed already, a decline or a
+ * clear answer that the code and the recorded facts bear out, the finding stays open. Runs before the reviewers. When the commit was reviewed already, a decline or a
  * dismissal needs no reviewers (`settled` in review-history.json), so that settling a finding never starts another round.
  */
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 import { env, setOutput, summary, warn } from "../lib/common.mjs";
 import { parseGithubOutput } from "../pr-review-fusion/fusion-lib.mjs";
-import { codeAt, hasCode, lookPrompt, parseLook } from "./declines.mjs";
-import { HISTORY_FILE } from "./review.mjs";
+import { codeAt, hasCode, lookPrompt, objection, parseLook } from "./declines.mjs";
+import { HISTORY_FILE, addedLines } from "./review.mjs";
 
 const MINUTES = 8;
 const dir = env("PI_CONTEXT_DIR");
@@ -21,7 +21,7 @@ const pr = read("pr.json");
 const { previous, declines = [] } = history;
 delete history.declines;
 
-const textOf = (file) => (existsSync(file) ? readFileSync(file, "utf8") : "");
+const textOf = (file) => (statSync(file, { throwIfNoEntry: false })?.isFile() ? readFileSync(file, "utf8") : "");
 const models = new Set();
 
 function look(finding, { evidence }) {
@@ -57,7 +57,9 @@ function look(finding, { evidence }) {
   const answer = run.status === 0 ? parseLook(said.result) : undefined;
   if (answer) {
     models.add(said["model-used"]);
-    return answer;
+    if (answer.decision === "fix") return { clears: false, reason: answer.reason };
+    const but = objection(answer, finding, { textOf, added: addedLines(textOf(path.join(dir, "diff.patch"))) });
+    return but ? { reason: `The second look would let it wait, but ${but}. It said: ${answer.reason}` } : { clears: true, reason: answer.reason };
   }
   warn("pi-second-look", `No clear answer on finding ${finding.id}; it stays open.`);
   process.stdout.write(`${run.stdout ?? ""}`.replace(/^::/gm, "").slice(-2000) + "\n");
