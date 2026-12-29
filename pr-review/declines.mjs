@@ -67,6 +67,8 @@ Answer \`fix\` when the problem is real and
 
 Answer \`wait\` when the problem is not real, is real but rare, or lies outside what the pull request is for. A true problem that can wait is a normal answer, and so is one that cannot.
 
+Rare means that it also needs bad luck or bad intent, such as a crash, a race or a setting made by hand. What the software lets its users do is ordinary use, also when few of them do it.
+
 Answer \`unclear\` when the code does not settle it.
 
 End with exactly these two lines. The reason is one or two plain sentences, at most 250 characters, for the owner, who has not read the code.
