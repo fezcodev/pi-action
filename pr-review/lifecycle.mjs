@@ -1,6 +1,6 @@
 import { decodeReport } from "./format.mjs";
 import { footer } from "../lib/common.mjs";
-import { REVIEW_MARKER, parseResult, planReview } from "./review.mjs";
+import { REVIEW_MARKER, addedLines, parseResult, planReview, productLines } from "./review.mjs";
 
 // Keep the checkpoint on the review itself. Standard base64 cannot close an HTML comment.
 const marker = /<!-- pi-review-v1:([A-Za-z0-9+/=]+) -->\s*$/;
@@ -94,6 +94,9 @@ export function scope(history) {
   return history.past_cap ? "verification" : "incremental";
 }
 
+const REMOVE_FIRST =
+  "**Before you repair this, ask whether the code is needed:** its file already drew a blocker, or it was added after one. If it is there only because of a review, remove or simplify it. Otherwise: ";
+
 function line(value, max = 600) {
   if (typeof value !== "string" || !value.trim() || value.length > max || /[\r\n\x00]|<!--/.test(value)) {
     throw Error("Expected a concise, nonempty single-line finding field");
@@ -101,7 +104,29 @@ function line(value, max = 600) {
   return value.trim();
 }
 
-// Reviewer, synthesizer, apply and offline replay all use this contract.
+const SERIOUS = ["data-loss", "security", "wrong-action"];
+const KINDS = ["rare-input", "rare-setup", "timing", "failure", "old-state", "attacker"];
+
+function facts({ steps, conditions, consequence }) {
+  if (!Array.isArray(conditions) || !conditions.every((c) => KINDS.includes(c?.kind)))
+    throw Error("List the conditions of each finding by kind, or []");
+  if (![...SERIOUS, "other"].includes(consequence)) throw Error("Invalid consequence");
+  return {
+    steps: line(steps, 300),
+    conditions: conditions.map(({ kind, what }) => ({ kind, what: line(what, 200) })),
+    consequence,
+  };
+}
+
+// Code decides from stated facts. Ordinary use always blocks, two kinds of bad luck at once never do. One kind
+// blocks in the first round, later only when the loss is serious. Repeating a kind changes nothing.
+function blocks({ conditions, consequence }, round) {
+  const kinds = new Set(conditions.map((c) => c.kind)).size;
+  return !kinds || (kinds === 1 && (!(round > 1) || SERIOUS.includes(consequence)));
+}
+
+// Reviewer, synthesizer, apply and offline replay all use this contract. `verdict` is the model's;
+// what blocks is `open`. `deferred` is true but not work for this PR.
 export function assess(result, history, files) {
   const parsed = parseResult(result);
   const { verdict } = parsed;
@@ -135,6 +160,8 @@ export function assess(result, history, files) {
   });
   let next = history.next;
   const keys = new Set(history.dismissed.map((f) => f.key));
+  const known = new Set(history.previous?.deferred?.map((f) => f.key));
+  const deferred = [];
   const open = data.findings
     .map((item) => {
       const prior = history.open.find((f) => f.id === item.id);
@@ -150,9 +177,9 @@ export function assess(result, history, files) {
       const change = prior && item.change ? line(item.change, 300) : "";
       // A dismissal of the old failure must not cover a materially different trigger.
       const retain = prior && (!change || change === prior.change);
-      return {
-        id: retain ? prior.id : next++,
+      const finding = {
         ...(change ? { change } : {}),
+        ...(retain && prior.again ? { again: true } : {}),
         key,
         path,
         line: item.line,
@@ -160,20 +187,55 @@ export function assess(result, history, files) {
         impact: line(item.impact),
         cause: line(item.cause),
         fix: line(item.fix),
+        // The first record stands, so an unchanged finding cannot drift across the bar.
+        ...facts(retain && prior.conditions ? prior : item),
       };
+      if (known.has(key) || !blocks(finding, history.round)) {
+        deferred.push(finding);
+        return null;
+      }
+      return { id: retain ? prior.id : next++, ...finding };
     })
+    .filter(Boolean)
     .sort((a, b) => a.id - b.id);
   if (pending.size) throw Error("Each prior blocker must be retained or explicitly fixed");
-  if ((verdict === "approve") !== !open.length) throw Error("Verdict conflicts with findings");
+  if ((verdict === "approve") !== !data.findings.length) throw Error("Verdict conflicts with findings");
   const recurring = open.length && open.every((f) => history.open.some((old) => old.id === f.id));
   const step = history.past_cap && recurring && data.step ? line(data.step, 400) : "";
-  return { open, next, verdict, step, fixed };
+  return { open, deferred, next, verdict, step, fixed };
 }
 
-export function publication({ history, pr, files, result, mode, partial, repo, model, server = "https://github.com" }) {
+export function publication({
+  history,
+  pr,
+  files,
+  result,
+  mode,
+  partial,
+  repo,
+  model,
+  delta = "",
+  server = "https://github.com",
+}) {
   const assessed = assess(result, history, files);
-  const { open, next, verdict } = assessed;
+  const { open, next } = assessed;
+  const verdict = open.length ? "request-changes" : "approve";
   const previous = history.previous;
+  const raised = new Set(previous?.raised ?? previous?.open.map((f) => f.path));
+  const sinceBlock = previous?.event === "CHANGES_REQUESTED" ? addedLines(delta) : new Set();
+  for (const f of open) {
+    if (history.open.some((old) => old.id === f.id)) continue;
+    if (raised.has(f.path) || sinceBlock.has(f.path + ":" + f.line)) f.again = true;
+  }
+  const lines = productLines(files);
+  const first = previous?.base === pr.base ? previous.first ?? lines : lines;
+  const grown = open.length > 0 && lines >= first * 1.5 && lines - first >= 50;
+  const recorded = new Map(
+    [...(previous?.deferred ?? []), ...assessed.deferred].map(({ key, path, line, title }) => [
+      key,
+      { key, path, line, title },
+    ])
+  );
   const same =
     previous &&
     previous.base === pr.base &&
@@ -188,6 +250,7 @@ export function publication({ history, pr, files, result, mode, partial, repo, m
       same &&
       !previous.afterPartial &&
       previous.step === step &&
+      Boolean(previous.grown) === grown &&
       (open.length || previous.head === pr.head_sha)
   );
   const reuse = reusable && previous.event === expected;
@@ -204,6 +267,10 @@ export function publication({ history, pr, files, result, mode, partial, repo, m
     dismissed: history.dismissed,
     next,
     step,
+    raised: [...new Set([...raised, ...open.map((f) => f.path)])],
+    deferred: [...recorded.values()].slice(-40),
+    first,
+    grown,
   };
   const metadata = partial
     ? partialMarker
@@ -214,11 +281,14 @@ export function publication({ history, pr, files, result, mode, partial, repo, m
       const file = files.find((file) => file.filename === f.path);
       const sha = file.status === "removed" ? pr.base_sha : pr.head_sha;
       const link = `${server}/${repo}/blob/${sha}/${f.path.split("/").map(encodeURIComponent).join("/")}#L${f.line}`;
-      return `**${f.id}. ${f.title}**  \n[\`${f.path}:${f.line}\`](${link})\n\n${f.cause} ${f.impact} ${f.fix}`;
+      return `**${f.id}. ${f.title}**  \n[\`${f.path}:${f.line}\`](${link})\n\n${f.cause} ${f.impact} ${f.again ? REMOVE_FIRST : ""}${f.fix}`;
     });
     visible = [
       partial ? "⚠️ Incomplete diff." : "",
       `**${open.length} ${open.length === 1 ? "issue needs" : "issues need"} attention**`,
+      grown
+        ? `**Stop before you fix anything.** This PR had ${first} lines of product code at its first review and has ${lines} now, without tests, docs and generated files. Ask its owner to choose: accept the growth, simplify, or remove what was added. Go on only if the owner has already accepted it.`
+        : "",
       step,
       ...items,
       partial
@@ -230,5 +300,6 @@ export function publication({ history, pr, files, result, mode, partial, repo, m
   }
   const body = `${visible}\n\n${footer("Automated review", model)}\n${REVIEW_MARKER}\n${metadata}\n`;
   if (body.length > 65000) throw Error("Review too large to publish safely");
-  return { body, visible, state, reuse, reuseFallback, event, verdict, fixed: assessed.fixed };
+  const { fixed, deferred } = assessed;
+  return { body, visible, state, reuse, reuseFallback, event, verdict, fixed, deferred, lines };
 }

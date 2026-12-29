@@ -51,6 +51,9 @@ export async function repairFormat(original, request) {
       return original;
     if (!Array.isArray(body.findings) || body.findings.some((f) => !present(f?.path)))
       return original;
+    // Nor may it make up the facts that decide what blocks.
+    const stated = (f) => [f.consequence, ...f.conditions.flatMap((c) => [c.kind, c.what])];
+    if (!body.findings.every((f) => stated(f).every((fact) => present(fact, unwrapped)))) return original;
     return text;
   } catch {
     return original;

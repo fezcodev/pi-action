@@ -18,8 +18,8 @@ export function claimsFor(reviews, history) {
     else if (!prior && JSON.stringify(claim) < JSON.stringify(group.claim)) group.claim = claim;
   };
   for (const prior of history.open) add(prior, prior);
-  for (const { open } of reviews) {
-    for (const finding of open) add(finding, history.open.find((f) => f.id === finding.id));
+  for (const { open, deferred = [] } of reviews) {
+    for (const finding of [...open, ...deferred]) add(finding, history.open.find((f) => f.id === finding.id));
   }
   return [...groups.values()].sort((a, b) => JSON.stringify(a.claim).localeCompare(JSON.stringify(b.claim)));
 }

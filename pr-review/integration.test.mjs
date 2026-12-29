@@ -24,6 +24,9 @@ const bug = {
   cause: "Wrong input.",
   impact: "Incorrect total.",
   fix: "Check it.",
+  steps: "Every import.",
+  conditions: [],
+  consequence: "other",
 };
 
 function github(t) {
@@ -164,6 +167,22 @@ test("prefetch → apply: same finding updates existing checkpoint, authorized d
   assert.equal(end[1].state, "APPROVED");
   assert.equal(read("review-history.json").dismissed.length, 1);
   assert.equal(readFileSync(path.join(dir, "collapsed"), "utf8"), "yes");
+});
+
+test("a rare case reaches the run summary only; a block warns, or fails the step when asked to", (t) => {
+  const { dir, run, read } = github(t);
+  const rare = { ...bug, key: "race", title: "Late write", conditions: [{ kind: "timing", what: "Two runs overlap." }] };
+  run("a".repeat(40), answer([bug]));
+  const reviews = run("c".repeat(40), answer([rare], [1]));
+  assert.equal(reviews.at(-1).state, "APPROVED");
+  assert.doesNotMatch(reviews.at(-1).body, /Late write/);
+  assert.match(readFileSync(path.join(dir, "summary"), "utf8"), /not work for this PR[^]*Late write[^]*Two runs overlap/);
+  const next = { ...bug, key: "other" };
+  assert.throws(
+    () => run("d".repeat(40), answer([next]), [], { PI_FAIL_ON_BLOCK: "true" }),
+    (e) => e.status === 1 && /::error.*Changes requested: 1 blocking/.test(e.stdout)
+  );
+  assert.equal(read("db.json").at(-1).state, "CHANGES_REQUESTED");
 });
 
 test("offline replay uses git objects, not uncommitted changes, and reports expectation failures", (t) => {

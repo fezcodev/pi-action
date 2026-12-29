@@ -21,6 +21,9 @@ const one = {
   fix: "Clear it.",
   path: "a b.js",
   line: 3,
+  steps: "Every import.",
+  conditions: [],
+  consequence: "other",
 };
 const two = { ...one, key: "count", title: "Count", line: 5 };
 const files = [{ filename: one.path }];
@@ -221,6 +224,89 @@ test("partial reviews and other identities never become checkpoints; changed tar
   assert.equal(scope(history()), "full");
   assert.equal(scope({ since_last_review: "diff", past_cap: true }), "verification");
   assert.equal(scope({ since_last_review: "diff" }), "incremental");
+});
+
+const pushed = { ...pr, head_sha: "c".repeat(40) };
+const rare = { ...one, key: "rare", conditions: [{ kind: "timing", what: "Two sessions write at the same moment." }] };
+const store = (answer) => checkpoint([{ ...review, state: answer.event === "APPROVE" ? "APPROVED" : review.state, body: answer.body }], bot);
+
+test("after round one only ordinary use, or a serious loss by one kind of bad luck, still blocks", () => {
+  const outage = { kind: "failure", what: "An outage." };
+  assert.equal(plan(initial, result([rare])).verdict, "request-changes");
+  assert.equal(plan(initial, result([{ ...rare, conditions: [...rare.conditions, outage] }])).verdict, "approve");
+  const verdict = (change) => plan(history(previous, [], pushed), result([{ ...rare, ...change }], [1, 2]), { pr: pushed }).verdict;
+  assert.equal(verdict({}), "approve");
+  assert.equal(verdict({ conditions: [] }), "request-changes");
+  for (const consequence of ["data-loss", "security", "wrong-action"]) {
+    assert.equal(verdict({ consequence }), "request-changes");
+    const split = [...rare.conditions, { kind: "timing", what: "The second one is slower." }];
+    assert.equal(verdict({ consequence, conditions: split }), "request-changes");
+    assert.equal(verdict({ consequence, conditions: [...split, outage] }), "approve");
+  }
+  for (const change of [{ consequence: "critical" }, { conditions: undefined }, { conditions: ["Bad luck."] }, { conditions: [{ kind: "timing" }] }, { steps: "" }])
+    assert.throws(() => verdict(change));
+});
+
+test("a rare blocker stops blocking in round two; later wording cannot move a finding across the bar", () => {
+  const prior = store(plan(initial, result([one, rare])));
+  const next = history(prior, [], pushed);
+  const [ordinary, unlikely] = next.open;
+  const relabeled = [
+    { ...ordinary, conditions: rare.conditions },
+    { ...unlikely, conditions: [], consequence: "data-loss" },
+  ];
+  const second = plan(next, result(relabeled), { pr: pushed });
+  assert.deepEqual(second.state.open.map((f) => f.id), [1]);
+  assert.deepEqual(second.deferred.map((f) => f.key), ["rare"]);
+  assert.doesNotMatch(second.visible, /same moment|2\. Cache/);
+  const third = plan(history(store(second), [], pr), result([{ ...rare, conditions: [] }], [1]));
+  assert.equal(third.visible, "✅ No blocking issues.");
+  assert.equal(third.state.deferred.length, 1);
+});
+
+test("a blocker without recorded facts takes them from the current answer", () => {
+  const legacy = structuredClone(previous);
+  for (const f of legacy.open) delete f.conditions;
+  const [first, second] = history(legacy, [], pushed).open;
+  const answer = result([{ ...first, conditions: [] }, { ...second, conditions: rare.conditions }]);
+  assert.deepEqual(plan(history(legacy, [], pushed), answer, { pr: pushed }).state.open.map((f) => f.id), [1]);
+});
+
+test("a second blocker in a file, or one in code added after a block, asks for removal first", () => {
+  const all = [...files, { filename: "lock.js" }];
+  const delta = "diff --git a/lock.js b/lock.js\n--- a/lock.js\n+++ b/lock.js\n@@ -1,2 +1,3 @@\n keep\n-old\n+++ b/fake\n+new\n";
+  const at = (path, line, extra) =>
+    plan(history(previous, [], pushed), result([{ ...one, key: "next", path, line }], [1, 2]), {
+      pr: pushed, files: all, delta, ...extra,
+    });
+  assert.doesNotMatch(first.visible, /remove or simplify it/);
+  assert.match(at("a b.js", 90).visible, /remove or simplify it/);
+  assert.match(at("lock.js", 3).visible, /remove or simplify it/);
+  assert.doesNotMatch(at("lock.js", 1).visible, /remove or simplify it/);
+  const again = at("lock.js", 3);
+  const kept = plan(history(store(again), [], pr), result(again.state.open), { files: all });
+  assert.match(kept.visible, /remove or simplify it/);
+});
+
+test("growth of product code since the first review stops a blocked PR, not an approved one", () => {
+  const sized = (additions) => [
+    { filename: one.path, additions: additions - 2 },
+    { filename: "skills/x/SKILL.md", additions: 2 },
+    ...["test/x.js", "src/x.test.ts", "docs/a.md", "README.md", "package-lock.json", "AppTests/B.swift"].map((filename) => ({
+      filename,
+      additions: 5000,
+    })),
+  ];
+  const prior = store(plan(initial, result([one]), { files: sized(7) }));
+  const next = (additions, findings, fixed, snapshot = pushed) =>
+    plan(history(prior, [], snapshot), result(findings, fixed), { pr: snapshot, files: sized(additions) });
+  const open = prior.open;
+  assert.match(next(57, open).visible, /Stop before you fix anything.* 7 lines .* 57 now/);
+  assert.equal(next(57, open).reuse, false);
+  assert.equal(next(56, open).reuse, true);
+  assert.doesNotMatch(next(56, open).visible, /Stop/);
+  assert.equal(next(500, [], [1]).visible, "✅ No blocking issues.");
+  assert.doesNotMatch(next(500, open, [], { ...pushed, base: "other" }).visible, /Stop/);
 });
 
 test("PUT recovery matches the retained ID on its original commit and stops on intervening edits", async () => {

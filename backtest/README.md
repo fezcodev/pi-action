@@ -79,6 +79,7 @@ node backtest/cli.mjs "${args[@]}" --from-candidates "$pair/input" --verify-find
   --judge-model claude-opus-5-6 --checkpoint "$pair/claims.json"
 ```
 
+Archives from before findings carried `steps`, `conditions` and `consequence` cannot be read.
 For a trusted archive captured at an earlier revision of this engine, add `--candidate-revision`
 with its full commit SHA in the local pi-action repository. The archive fingerprint is checked
 against the capture revision's source bytes and the same replay inputs. Only the current code

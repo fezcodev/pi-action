@@ -24,7 +24,7 @@ const repair = args.includes('--no-tools');
 if (!args.at(-1).includes('Review policy and mandatory response format')) process.exit(2);
 if (repair && (args.includes('--tools') || args.includes('--skill') || !args.at(-1).includes('x.js:3'))) process.exit(3);
 fs.appendFileSync('calls',repair ? 'format;' : 'review;');
-const text='VERDICT: request-changes\\n'+(repair ? JSON.stringify({fixed:[],findings:[{key:'cache',path:'x.js',line:3,title:'Cache',cause:'New caller.',impact:'Old value.',fix:'Invalidate.'}]}) : 'x.js:3 New caller. Old value. Invalidate.');
+const text='VERDICT: request-changes\\n'+(repair ? JSON.stringify({fixed:[],findings:[{key:'cache',path:'x.js',line:3,title:'Cache',cause:'New caller.',impact:'Old value.',fix:'Invalidate.',steps:'Any call.',conditions:[],consequence:'other'}]}) : 'x.js:3 New caller. Old value. Invalidate. Consequence: other');
 for(const event of [{type:'turn_start'},{type:'message_end',message:{role:'assistant',content:text}},{type:'agent_end'}]) console.log(JSON.stringify(event));
 `,
     { mode: 0o755 }

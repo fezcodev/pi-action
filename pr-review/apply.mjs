@@ -31,6 +31,7 @@ try {
     mode,
     model: env("PI_MODEL_USED"),
     partial: partialDiff,
+    delta: history.since_last_review ? readFileSync(path.join(contextDir, history.since_last_review), "utf8") : "",
     repo,
     server: env("GITHUB_SERVER_URL", "https://github.com"),
   });
@@ -38,7 +39,7 @@ try {
   fail(TITLE, "Unusable review: " + error.message);
 }
 const { body } = plan;
-if (leakedSecrets(body + JSON.stringify(plan.state), process.env.PI_GUARDED_SECRETS).length) {
+if (leakedSecrets(body + JSON.stringify([plan.state, plan.deferred]), process.env.PI_GUARDED_SECRETS).length) {
   fail(TITLE, "Review contains a guarded credential.");
 }
 setOutput("verdict", plan.verdict);
@@ -59,6 +60,14 @@ summary(
     history.accepted.length +
     " dismissals accepted"
 );
+summary(`\nProduct code: ${plan.state.first} lines added at the first review, ${plan.lines} now.`);
+if (plan.state.deferred.length) {
+  summary("\n#### True, but not work for this PR\n\nLeft out of the review because they need bad luck or bad intent that this PR does not have to answer for.\n");
+  for (const { key, title, path, line } of plan.state.deferred) {
+    const now = plan.deferred.find((f) => f.key === key);
+    summary(`- **${title}** (\`${path}:${line}\`)${now ? `: ${now.cause} ${now.impact} ${now.fix}${now.conditions.length ? ` Needs: ${now.conditions.map((c) => c.what).join(" ")}` : ""}` : ", from an earlier round"}`);
+  }
+}
 if (dryRun) {
   summary(`<details><summary>Review body</summary>\n\n${plan.visible}\n</details>`);
   setOutput("event", plan.event);
@@ -169,4 +178,10 @@ try {
   }
 } catch (error) {
   warn(TITLE, `Could not clean up older reviews: ${error.message}`);
+}
+
+if (plan.event === "REQUEST_CHANGES") {
+  const message = `Changes requested: ${plan.state.open.length} blocking. ${review.html_url ?? ""}`;
+  if (env("PI_FAIL_ON_BLOCK") === "true") fail(TITLE, message);
+  warn(TITLE, message);
 }

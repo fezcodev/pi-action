@@ -60,6 +60,8 @@ directory, and the review mode (`verdict` or `comment`). Do not read your proces
    - Keep a demonstrated material failure even if only one reviewer found it. Drop unsupported,
      immaterial, intentional, dismissed or unrelated claims. Do not demand unrelated improvements,
      speculative residual fixes or tests alone. Do not add optional notes.
-4. Verify every prior open ID against the checkout even when candidates disagree. Preserve human dismissals. Recheck whether the original trigger still fails before retaining a number. Resolve it and use a new finding for a different cause, even on the same line.
+4. **Check the stated facts.** Add conditions a candidate left out, drop those that supported use
+   already includes, and correct the consequence. The action decides from them what blocks.
+5. Verify every prior open ID against the checkout even when candidates disagree. Preserve human dismissals. Recheck whether the original trigger still fails before retaining a number. Resolve it and use a new finding for a different cause, even on the same line.
 
 Return only the VERDICT and JSON described in `contract.md`.

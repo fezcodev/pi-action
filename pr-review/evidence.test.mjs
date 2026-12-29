@@ -48,8 +48,9 @@ test("historical description and comments are as of the snapshot, not the final 
 
 test("format recovery is bounded, never changes the verdict or manufactures resolution evidence", async () => {
   assert.match(reviewPrompt("Review now"), /Review now[\s\S]*VERDICT: request-changes[\s\S]*"evidence"/);
-  const original = "VERDICT: request-changes\n1. x.js:1: Empty rows are counted.";
-  const fixed = 'VERDICT: request-changes\n{"fixed":[],"findings":[{"path":"x.js"}]}';
+  const original = "VERDICT: request-changes\n1. x.js:1: Empty rows are counted. Consequence: other";
+  const fixed =
+    'VERDICT: request-changes\n{"fixed":[],"findings":[{"path":"x.js","conditions":[],"consequence":"other"}]}';
   let calls = 0;
   assert.equal(
     await repairFormat(original, async (p) => {
@@ -62,6 +63,8 @@ test("format recovery is bounded, never changes the verdict or manufactures reso
   assert.equal(calls, 1);
   assert.equal(await repairFormat(original, async () => 'VERDICT: approve\n{"fixed":[],"findings":[]}'), original);
   assert.equal(await repairFormat(original, async () => "not a review"), original);
+  const invented = fixed.replace("[],\"consequence", '[{"kind":"failure","what":"An outage."}],"consequence');
+  assert.equal(await repairFormat(original, async () => invented), original);
   const approval = "VERDICT: approve\nfixed number 1";
   assert.equal(
     await repairFormat(

@@ -199,6 +199,42 @@ export function staleBlockingReviews(nodes, keepId) {
   return priorReviews(nodes, keepId).filter((node) => node.state === "CHANGES_REQUESTED");
 }
 
+const NOT_PRODUCT = [
+  /(^|\/)(__tests__|tests?|specs?|e2e|fixtures|testdata|\w+Tests)\//,
+  /([._-](test|spec)s?|Tests?)\.\w+$|(^|\/)test_[^/]+$/,
+  // Skills and prompts are product, not documentation.
+  /(^|\/)docs?\/|^(?!(.*\/)?(skills?|prompts?)\/).*\.(md|mdx|rst|txt)$|(^|\/)(LICENSE|NOTICE)$/,
+  /(^|\/)(dist|vendor|generated|__snapshots__)\/|\.(lock|snap|map|svg)$|[.-]lock\.\w+$|\.(min|generated|gen)\.\w+$|\.pbxproj$/,
+];
+
+/** Added lines of product code: without tests, docs and generated files. */
+export function productLines(files) {
+  return files
+    .filter((file) => !NOT_PRODUCT.some((pattern) => pattern.test(file.filename)))
+    .reduce((total, file) => total + (file.additions ?? 0), 0);
+}
+
+/** Every line a unified diff adds, as `path:line` in the new version. */
+export function addedLines(patch) {
+  const added = new Set();
+  let file;
+  let number;
+  let left = 0;
+  for (const line of patch.split("\n")) {
+    const hunk = /^@@ -\S+ \+(\d+)(?:,(\d+))? @@/.exec(line);
+    if (hunk) {
+      number = Number(hunk[1]);
+      left = Number(hunk[2] ?? 1);
+    } else if (left > 0) {
+      if (line.startsWith("-") || line.startsWith("\\")) continue;
+      if (line.startsWith("+")) added.add(`${file}:${number}`);
+      number++;
+      left--;
+    } else if (line.startsWith("+++ b/")) file = line.slice(6).replace(/\t$/, "");
+  }
+  return added;
+}
+
 /** Credentials from a newline-separated list that appear in the text. */
 export function leakedSecrets(text, list) {
   return String(list ?? "")

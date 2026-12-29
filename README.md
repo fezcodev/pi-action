@@ -93,6 +93,22 @@ in a reusable workflow in a repository of your own and keep your defaults there.
   an older number cannot hide the new failure. A distinct cause requires a new key as well.
   Exact dismissed keys are rejected; identifying a paraphrase or judging
   causality still requires the reviewer.
+- **What blocks.** Every finding states facts: the steps that lead to it, what must also be true by bad
+  luck or bad intent (rare input or setup, timing, a failure elsewhere, old state, an attacker), and what
+  is lost. Code decides from them, not from a severity. A failure in ordinary use always blocks. One that
+  needs two of those kinds at once never does. One that needs a single kind blocks in the first review;
+  from the second reviewed commit on only for data loss, a security hole or a wrong action that cannot
+  be undone. Earlier blockers follow the same rule, by the facts first recorded for them.
+- **True, but not work for this PR.** Findings below that bar are not in the review. The run's summary
+  lists them, and the hidden checkpoint keeps them from being raised again.
+- **Remove before repair.** A new blocker in a file that already drew one, or in code added since a
+  review asked for changes, first asks whether that code can be removed or simplified.
+- **Growth alarm.** The checkpoint keeps the added lines of product code (no tests, docs or generated
+  files) of the first review. When a blocked PR has grown by half and by at least 50 lines, the review
+  tells the author to stop and let the owner choose: accept, simplify or remove. It does not block by itself.
+- **Seeing a block in the checks.** The check passes when Pi requests changes, with a warning
+  annotation. `fail-on-block: true` makes it fail instead. A red check stays red after a dismissal until
+  the review workflow itself runs again on the PR (`@pi review` does not clear it), so it is off by default.
 - **CI evidence:** give the workflow `checks: read` to include completed check names, conclusions
   and timestamps for this exact head. Pi gets no job logs. Checks still running at snapshot time
   are absent; missing permission is nonfatal. In the same repository this uses the workflow

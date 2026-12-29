@@ -51,7 +51,10 @@
             "line": 196,
             "cause": "The fast tier uses a different record format.",
             "impact": "Source attribution is ambiguous.",
-            "fix": "Reuse the shared encoding."
+            "fix": "Reuse the shared encoding.",
+            "steps": "Anyone on the ordinary path.",
+            "conditions": [],
+            "consequence": "other"
           },
           {
             "key": "reviewer-file",
@@ -60,7 +63,10 @@
             "line": 183,
             "cause": "The fast tier uses a different eligibility check.",
             "impact": "Review policy is inconsistent.",
-            "fix": "Reuse the shared check."
+            "fix": "Reuse the shared check.",
+            "steps": "Anyone on the ordinary path.",
+            "conditions": [],
+            "consequence": "other"
           }
         ]
       },
@@ -285,7 +291,10 @@
                 "title": "Model picker treats the async registry as an array",
                 "cause": "The new menu calls an asynchronous lookup synchronously.",
                 "impact": "Opening the picker can throw instead of showing choices.",
-                "fix": "Await the registry result before constructing the menu."
+                "fix": "Await the registry result before constructing the menu.",
+                "steps": "Anyone on the ordinary path.",
+                "conditions": [],
+                "consequence": "other"
               }
             ]
           },

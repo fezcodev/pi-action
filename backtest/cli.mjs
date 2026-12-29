@@ -114,6 +114,8 @@ function snapshot(base, head) {
   for (let i = 0; i + 1 < names.length; i += 2) {
     files.push({ filename: names[i + 1], status: { A: "added", D: "removed" }[names[i]] ?? "modified" });
   }
+  const added = git("diff", "--no-renames", "--numstat", "-z", base, head, "--").split("\0").filter(Boolean);
+  for (const [i, row] of added.entries()) files[i].additions = Number.parseInt(row, 10) || 0;
   return { files, patch: diff(base, head) };
 }
 
@@ -327,7 +329,7 @@ function replay() {
         candidateGrades,
       } = args.live ? fusion({ pr, history, files, patch, delta, comments, grade: round.grade, bundle }) : round;
       const answer = args.live ? result : scripted(round, history);
-      const plan = publication({ history, pr, files, result: answer, mode: "verdict", repo });
+      const plan = publication({ history, pr, files, result: answer, mode: "verdict", repo, delta: delta ?? "" });
       const state = plan.event === "APPROVE" ? "APPROVED" : "CHANGES_REQUESTED";
       const data = {
         state,
@@ -360,6 +362,9 @@ function replay() {
         resolutions: plan.fixed,
         dismissed: prior.dismissed.length,
         findings: plan.state.open,
+        deferred: plan.deferred,
+        lines: [plan.state.first, plan.lines],
+        grown: plan.state.grown,
         step: Boolean(plan.state.step),
       });
       const rules = args.live ? round.grade : round.scriptGrade ?? round.grade;

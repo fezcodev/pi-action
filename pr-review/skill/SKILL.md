@@ -65,10 +65,11 @@ wrong in a way that will mislead someone). Linters and humans own those.
 
 **Calibration — keep reviews practical and authentic:**
 
-- **Materiality:** Block only on failures realistic under normal use of this repository. Do not
-  block on contrived multi-step timing coincidences, implausible inputs (such as a >1 MB config
-  file), or theoretical edge cases. Leave out minor caveats.
-- **Net-positive check:** Before blocking, sanity-check that the fix you are asking for is clearly
+- **Materiality:** Report only failures realistic in this repository. Leave out contrived multi-step
+  timing coincidences, implausible inputs (such as a >1 MB config file), theoretical edge cases and
+  minor caveats. State the facts the contract asks for as they are: one condition left out makes a
+  rare case look ordinary.
+- **Net-positive check:** Before reporting, sanity-check that the fix you are asking for is clearly
   better than the current code and does not add disproportionate complexity or regress the common
   case.
 - **Fix the class, not the line:** When a finding is one instance of a pattern (every caller that

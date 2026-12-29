@@ -70,6 +70,12 @@ inputs:
       blockers. Incremental review starts with the first reliable delta. Whole number from 1 to 20.
     required: false
     default: '3'
+  fail-on-block:
+    description: >-
+      `true` fails the step when the review requests changes, so the check is red. It stays red until
+      the next run on the PR, also after a dismissal. By default the check passes with a warning annotation.
+    required: false
+    default: 'false'
   github-token:
     description: >-
       Token that posts the review (needs pull-requests: write), used when no App is configured. The
@@ -406,6 +412,7 @@ runs:
         PI_PARTIAL_DIFF: ${{ steps.gate.outputs.partial-diff }}
         PI_REVIEW_MODE: ${{ inputs.mode }}
         PI_DRY_RUN: ${{ inputs.dry-run }}
+        PI_FAIL_ON_BLOCK: ${{ inputs.fail-on-block }}
         PI_MODEL_USED: ${{ steps.pi.outputs.model-used }}
       run: node "${{ github.action_path }}/apply.mjs"
 

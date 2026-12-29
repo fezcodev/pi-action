@@ -51,7 +51,10 @@
             "title": "Uninstall can continue before the service stops",
             "cause": "Service removal ignores the command result.",
             "impact": "A running service can be left without configuration.",
-            "fix": "Confirm the service stopped before continuing."
+            "fix": "Confirm the service stopped before continuing.",
+            "steps": "Anyone on the ordinary path.",
+            "conditions": [],
+            "consequence": "other"
           },
           {
             "key": "shared-config",
@@ -60,7 +63,10 @@
             "title": "Scratch uninstall removes shared configuration",
             "cause": "Uninstall deletes a shared token file.",
             "impact": "The installed service can lose its configuration.",
-            "fix": "Preserve files still used by the installed service."
+            "fix": "Preserve files still used by the installed service.",
+            "steps": "Anyone on the ordinary path.",
+            "conditions": [],
+            "consequence": "other"
           }
         ]
       },
@@ -139,6 +145,9 @@
             "cause": "The new check treats missing state as stopped.",
             "impact": "A running service can be left without configuration.",
             "fix": "Confirm the service stopped before continuing.",
+            "steps": "Anyone on the ordinary path.",
+            "conditions": [],
+            "consequence": "other",
             "id": 1,
             "change": "An unknown service state now passes the stop check."
           }

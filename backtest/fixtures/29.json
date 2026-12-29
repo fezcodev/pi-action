@@ -72,7 +72,10 @@
             "title": "Tab calls clear the pending turn end",
             "cause": "Every tool call now clears the held notification.",
             "impact": "An unrelated tab call can drop a deferred turn end.",
-            "fix": "Keep the pending notification across tab calls."
+            "fix": "Keep the pending notification across tab calls.",
+            "steps": "Anyone on the ordinary path.",
+            "conditions": [],
+            "consequence": "other"
           }
         ]
       },
@@ -139,7 +142,10 @@
             "title": "An app call can discard a client turn-end that arrives right after it",
             "cause": "callTool awaits loadCatalog before clearing endAfterCalls. A client end arriving during that await is saved, then erased when the original call resumes.",
             "impact": "The client ends a turn but its resources remain held until idle cleanup.",
-            "fix": "Only replace an end that predates the call."
+            "fix": "Only replace an end that predates the call.",
+            "steps": "Anyone on the ordinary path.",
+            "conditions": [],
+            "consequence": "other"
           },
           {
             "key": "next-call-drops-turn-end",
@@ -148,7 +154,10 @@
             "title": "A later app call drops a held turn end",
             "cause": "A second app call resets endAfterCalls before the earlier call finishes.",
             "impact": "The prior turn end is never forwarded to the engine.",
-            "fix": "Send a held end before dispatching a subsequent app call."
+            "fix": "Send a held end before dispatching a subsequent app call.",
+            "steps": "Anyone on the ordinary path.",
+            "conditions": [],
+            "consequence": "other"
           }
         ]
       },
@@ -200,6 +209,9 @@
                 "cause": "Only an app call clears the held notification.",
                 "impact": "A new app call can replace the prior held end.",
                 "fix": "Keep the pending notification across tab calls.",
+                "steps": "Anyone on the ordinary path.",
+                "conditions": [],
+                "consequence": "other",
                 "id": 1,
                 "change": "The remaining case involves an app call, not a tab call."
               }
