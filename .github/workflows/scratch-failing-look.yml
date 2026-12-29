@@ -1,0 +1,21 @@
+name: Scratch, a second look that fails
+on:
+  pull_request:
+    types: [labeled]
+jobs:
+  look:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./pr-review
+        with:
+          model: cpa/there-is-no-such-model
+          fallback-models: ''
+          cliproxyapi-api-key: ${{ secrets.CLIPROXYAPI_API_KEY }}
+          cliproxyapi-base-url: ${{ vars.CLIPROXYAPI_BASE_URL }}

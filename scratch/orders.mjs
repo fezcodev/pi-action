@@ -12,9 +12,9 @@ export function readOrders(file) {
 /** The average order, for the monthly report. */
 export function averageOrder(file) {
   const orders = readOrders(file);
-  let total = 0;
-  for (const { amount } of orders.slice(1)) total += amount;
-  return total / orders.length;
+  let sum = 0;
+  for (const { amount } of orders.slice(1)) sum += amount;
+  return sum / orders.length;
 }
 
 /** Marks an order as paid in the export itself, so that the next report leaves it out. */
