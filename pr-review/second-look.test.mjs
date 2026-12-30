@@ -166,6 +166,23 @@ for (const [name, said, env, reason] of [
   });
 }
 
+test("a comment that an earlier run took in already starts no new review, and `@pi review` does", (t) => {
+  const run = world(t);
+  const both = [says(11, "@pi agent declines 1: No."), says(12, "@pi agent declines 2: No.")];
+  assert.equal(run(both, { said: fix }).prompts.length, 2);
+  const event = path.join(mkdtempSync(path.join(tmpdir(), "pi-event-")), "event.json");
+  t.after(() => rmSync(path.dirname(event), { recursive: true, force: true }));
+  const on = (body, more = {}) => {
+    writeFileSync(event, JSON.stringify({ comment: { body } }));
+    return run(both, { GITHUB_EVENT_NAME: "issue_comment", GITHUB_EVENT_PATH: event, ...more });
+  };
+  const second = on(both[1].body);
+  assert.deepEqual([second.prompts.length, second.history.settled, second.reviews.length, second.plan.state.declined.length], [0, true, 1, 2]);
+  const still = answer([{ ...finding("one", 10), id: 1 }, { ...finding("two", 30), id: 2 }]);
+  assert.equal(on("@pi review", { result: still }).history.settled, undefined);
+  assert.equal(on(both[1].body, { result: still, head: "c".repeat(40) }).history.settled, undefined, "a commit nobody reviewed yet");
+});
+
 test("a dismissal on a reviewed commit starts no new review; on a new commit the reviewers run", (t) => {
   const run = world(t);
   const dismissed = run([says(11, "@pi dismiss 1 Known.")]);

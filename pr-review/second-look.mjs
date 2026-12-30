@@ -90,7 +90,9 @@ history.declined = declined;
 history.root = process.cwd();
 
 const reviewed = previous && !previous.afterPartial && previous.head === pr.head_sha && previous.base === pr.base;
-if (reviewed && (declines.length || history.accepted.length)) {
+// The run of an earlier comment may have taken in this one already.
+const comment = env("GITHUB_EVENT_NAME") === "issue_comment" ? JSON.parse(textOf(env("GITHUB_EVENT_PATH"))).comment.body : "@pi review";
+if (reviewed && (declines.length || history.accepted.length || !/^@pi[ \t]+review$/i.test(comment.trim()))) {
   history.settled = true;
   setOutput("model-used", [...models].join(" + "));
 }
