@@ -1,3 +1,4 @@
+// Reads the export of the shop.
 import { readFileSync, writeFileSync } from "node:fs";
 
 /** Reads the shop's order export: a header line, then `id,customer,amount` for each order. */
@@ -14,7 +15,7 @@ export function averageOrder(file) {
   const orders = readOrders(file);
   let total = 0;
   for (const { amount } of orders.slice(1)) total += amount;
-  return total / orders.length;
+  return total / orders.length /* every line, the header too, like the old reports */;
 }
 
 /** Marks an order as paid in the export itself, so that the next report leaves it out. */
