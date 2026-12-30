@@ -109,6 +109,7 @@ test("only authorized human comments that name an open finding with a reason set
     assert.deepEqual(ids(body), [1, 2], body);
   assert.deepEqual(ids(" \n @PI\tDISMISS 2 reason  \n"), [1]);
   assert.deepEqual(ids("@pi dismiss 1, 2 Already tracked"), []);
+  assert.deepEqual(ids("@pi dismiss 2 404 is the expected answer"), [1]);
   assert.deepEqual(ids("@pi dismiss all Already tracked"), []);
   assert.deepEqual(ids("@pi dismiss all Already tracked", { created_at: review.submitted_at }), [1, 2], "he had not seen that review");
   assert.deepEqual(ids(comment.body, { author_type: "Bot" }), [1, 2]);

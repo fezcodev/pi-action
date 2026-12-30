@@ -30,7 +30,7 @@ export function checkpoint(reviews, bot) {
 
 /** The numbers a comment settles: an agent's "Left finding 2 as it is: why", one or more, or the owner's `@pi dismiss 2 why`. */
 export function settledBy(body) {
-  const command = /^\s*@pi[ \t]+dismiss[ \t]+(all|[1-9]\d*(?:[ \t]*,[ \t]*[1-9]\d*)*)[ \t]+[-—: ]*[^-—:,\d\s]/i.exec(body);
+  const command = /^\s*@pi[ \t]+dismiss[ \t]+(all|[1-9]\d*(?:[ \t]*,[ \t]*[1-9]\d*)*)[ \t][-—:,\d \t]*[^-—:,\d\s]/i.exec(body);
   if (command?.[1].toLowerCase() === "all") return "all";
   const left = /^[-*_ \t]*left findings? ([\d#, and]*\d) as (?:it is|they are)[*_ \t]*:[*_ \t]*\S/gim;
   return [...(command ? [command] : body.matchAll(left))].flatMap(([, ids]) => ids.match(/\d+/g).map(Number));
