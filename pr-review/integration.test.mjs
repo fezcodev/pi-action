@@ -264,6 +264,7 @@ test("offline replay uses git objects, not uncommitted changes, and reports expe
     "pr-review-fusion/fusion-lib.mjs",
     "lib/common.mjs",
     "pr-review/format.mjs",
+    "pr-review/declines.mjs",
     "pr-review/lifecycle.mjs",
     "pr-review/review.mjs",
     "pr-review/contract.md",

@@ -71,7 +71,7 @@ setOutput("result", process.env.SAYS);`
   const files = [{ filename: "x.js", additions: 40 }];
   const a = "a".repeat(40);
   const post = (history, pr, result) => {
-    const plan = publication({ history, pr, files, result, mode: "verdict", repo: "o/r" });
+    const plan = publication({ history, pr, files, result, mode: "verdict", repo: "o/r", textOf: (file) => readFileSync(path.join(history.root ?? root, file), "utf8") });
     const state = plan.event === "APPROVE" ? "APPROVED" : "CHANGES_REQUESTED";
     if (plan.reuse) reviews.at(-1).body = plan.body;
     else reviews.push({ id: reviews.length + 1, author: bot, body: plan.body, state, submitted_at: "2026-01-01T01:00:00Z" });
@@ -94,6 +94,7 @@ setOutput("result", process.env.SAYS);`
     const proc = spawnSync(process.execPath, [path.join(root, "pr-review/second-look.mjs")], { cwd: root, encoding: "utf8", env: { PATH: process.env.PATH, RUNNER_TEMP: root, PI_CONTEXT_DIR: dir, PROMPTS: path.join(root, "prompts"), SAYS: said, ...env } });
     assert.equal(proc.status, 0, proc.stderr);
     const history = JSON.parse(readFileSync(path.join(dir, "review-history.json"), "utf8"));
+    assert.deepEqual(history.previous, checkpoint(reviews, bot), "posting refuses a changed checkpoint");
     const plan = post(history, prAt(head), result);
     return { history, plan, reviews, prompts: readFileSync(path.join(root, "prompts"), "utf8").split("\0").filter(Boolean) };
   }
@@ -137,6 +138,18 @@ test("kept: the block stays, its review says why, and only changed code opens it
   assert.deepEqual([pushed.prompts.length, pushed.history.settled, pushed.plan.state.declined.length], [0, undefined, 1]);
   const third = run([one, again, says(13, "@pi agent declines 1: Now it cannot.")], { head, text: code(" changed"), said: wait });
   assert.deepEqual([third.prompts.length, third.plan.state.open.map((f) => f.id), third.plan.state.declined], [1, [2], []]);
+});
+
+test("a decline judged on a push remembers the code at the finding's new line", (t) => {
+  const run = world(t);
+  const one = says(11, "@pi agent declines 1: No.");
+  const moved = (changed) => `${"new\n".repeat(20)}${code(changed)}`;
+  const still = answer([{ ...finding("one", 30), id: 1 }, { ...finding("two", 50), id: 2 }]);
+  const head = "c".repeat(40);
+  assert.equal(run([one], { head, said: fix, text: moved(), result: still }).prompts.length, 1);
+  const again = says(12, "@pi agent declines 1: Now it cannot.");
+  assert.equal(run([one, again], { head, said: wait, text: moved() }).prompts.length, 0);
+  assert.equal(run([one, again, says(13, "@pi agent declines 1: Changed.")], { head, said: wait, text: moved(" changed") }).prompts.length, 1);
 });
 
 for (const [name, said, env, reason] of [

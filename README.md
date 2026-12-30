@@ -162,6 +162,10 @@ finding number and its evidence, the point in the first two sentences:
 - **One second look.** A fresh, read-only model run gets the PR's title and description, the finding,
   the evidence and the code. It is not told of the reviewers or of earlier rounds. It decides only
   whether this has to be fixed in this PR before the merge.
+- **A ground and a proof.** To clear, it has to say *not true*, *rare* or *outside this PR*, and point to a
+  file and line. The action checks that the line exists. For *outside*, the line must be older than the PR. *Rare* clears
+  only when the reviewer recorded a condition for the finding too, and no data loss, security hole or
+  irreversible wrong action. In all other cases the block stays.
 - **Cleared:** the finding is settled like a dismissed one, and the review names it on one line. When no
   other blocker is left, Pi approves.
 - **Kept, or no clear answer** (also a failure, a timeout or no quota): the finding keeps blocking. The review
@@ -174,7 +178,7 @@ An agent works with this through GitHub alone: it comments, and reads the update
 
 **For tools that show reviews:** the hidden checkpoint at the end of a review (`<!-- pi-review-v1:… -->`, base64 JSON)
 has `open` findings (`id`, `title`, `cause`, `impact`, `fix`, `again`), `declined` ones that wait for the owner
-(`id`, `comment`: the id of the comment, `seen`: the newest one, `evidence`, `reason`, `judged`: the model answered), `dismissed`
+(`id`, `comment`: the id of the comment, `seen`: the newest one, `evidence`, `reason`, `judged`: the model decided for the review), `dismissed`
 ones (`by` is `second look` for a cleared one), and the added lines of product code at the `first` review
 and now (`lines`). Trust it only in a review by your review bot.
 

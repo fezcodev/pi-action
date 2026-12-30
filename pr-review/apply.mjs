@@ -2,6 +2,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { api, env, fail, run, setOutput, summary, warn, paginate } from "../lib/common.mjs";
+import { textOf } from "./declines.mjs";
 import { checkpoint, publication } from "./lifecycle.mjs";
 import { postWithRecovery } from "./post.mjs";
 import { hasReviewOrder, leakedSecrets, reviewsToCollapse, staleBlockingReviews } from "./review.mjs";
@@ -33,6 +34,7 @@ try {
     partial: partialDiff,
     delta: history.since_last_review ? readFileSync(path.join(contextDir, history.since_last_review), "utf8") : "",
     repo,
+    textOf: (file) => textOf(path.join(history.root ?? "", file)),
     server: env("GITHUB_SERVER_URL", "https://github.com"),
   });
 } catch (error) {

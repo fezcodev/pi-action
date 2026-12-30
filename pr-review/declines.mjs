@@ -1,5 +1,8 @@
 /** An agent's `@pi agent declines <id>: <evidence>`, and the prompt and answer of the second look at it. */
 import { createHash } from "node:crypto";
+import { readFileSync, statSync } from "node:fs";
+
+export const textOf = (file) => (statSync(file, { throwIfNoEntry: false })?.isFile() ? readFileSync(file, "utf8") : "");
 
 export const isDecline = (body) => /^\s*@pi[ \t]+agent[ \t]+declines\b/i.test(body ?? "");
 

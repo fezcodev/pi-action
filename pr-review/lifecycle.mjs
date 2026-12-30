@@ -1,3 +1,4 @@
+import { codeAt } from "./declines.mjs";
 import { decodeReport } from "./format.mjs";
 import { footer } from "../lib/common.mjs";
 import { REVIEW_MARKER, addedLines, parseResult, planReview, productLines } from "./review.mjs";
@@ -215,6 +216,7 @@ export function publication({
   repo,
   model,
   delta = "",
+  textOf = () => "",
   server = "https://github.com",
 }) {
   if (history.settled) {
@@ -249,7 +251,11 @@ export function publication({
     previous.baseSha === pr.base_sha &&
     previous.open.length === open.length &&
     open.every((f, i) => f.id === previous.open[i].id && f.path === previous.open[i].path);
-  const declined = (history.declined ?? []).filter((d) => open.some((f) => f.id === d.id));
+  // The code of a decline just judged is taken here: only now is it known which line the finding is on.
+  const declined = (history.declined ?? []).flatMap((d) => {
+    const f = open.find((f) => f.id === d.id);
+    return f ? [{ ...d, code: d.code ?? codeAt(textOf(f.path), f.line) }] : [];
+  });
   const step = (same && previous.step) || assessed.step;
   const event = partial && !open.length ? "COMMENT" : planReview({ verdict }, mode).event;
   const expected = { APPROVE: "APPROVED", REQUEST_CHANGES: "CHANGES_REQUESTED", COMMENT: "COMMENTED" }[event];

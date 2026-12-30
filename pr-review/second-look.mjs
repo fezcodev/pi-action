@@ -5,12 +5,12 @@
  * dismissal needs no reviewers (`settled` in review-history.json), so that settling a finding never starts another round.
  */
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 import { env, setOutput, summary, warn } from "../lib/common.mjs";
 import { parseGithubOutput } from "../pr-review-fusion/fusion-lib.mjs";
-import { codeAt, hasCode, lookPrompt, objection, parseLook } from "./declines.mjs";
+import { hasCode, lookPrompt, objection, parseLook, textOf } from "./declines.mjs";
 import { HISTORY_FILE, addedLines } from "./review.mjs";
 
 const MINUTES = 8;
@@ -21,7 +21,6 @@ const pr = read("pr.json");
 const { previous, declines = [] } = history;
 delete history.declines;
 
-const textOf = (file) => (statSync(file, { throwIfNoEntry: false })?.isFile() ? readFileSync(file, "utf8") : "");
 const models = new Set();
 
 function look(finding, { evidence }) {
@@ -73,7 +72,8 @@ for (const decline of declines) {
   const file = textOf(finding.path);
   const before = declined.find((d) => d.id === id);
   if (before && hasCode(file, before.code)) {
-    before.seen = comment;
+    // A copy: posting compares `previous` with the review on GitHub.
+    declined = declined.map((d) => (d === before ? { ...d, seen: comment } : d));
     summary(`- Finding ${id} was declined again, and its code has not changed: the first decision stands.`);
     continue;
   }
@@ -83,10 +83,11 @@ for (const decline of declines) {
   if (clears) {
     history.open = history.open.filter((f) => f.id !== id);
     history.dismissed.push({ ...finding, by: "second look", ...record });
-  } else declined.push({ id, seen: comment, judged: clears === false, ...record, code: codeAt(file, finding.line) });
+  } else declined.push({ id, seen: comment, judged: clears === false, ...record });
   summary(`- Second look at finding ${id}: **${clears ? "cleared" : "stays open"}**. ${reason}`);
 }
 history.declined = declined;
+history.root = process.cwd();
 
 const reviewed = previous && !previous.afterPartial && previous.head === pr.head_sha && previous.base === pr.base;
 if (reviewed && (declines.length || history.accepted.length)) {
