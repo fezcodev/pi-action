@@ -181,6 +181,8 @@ test("a comment that an earlier run took in already starts no new review, and `@
   const still = answer([{ ...finding("one", 10), id: 1 }, { ...finding("two", 30), id: 2 }]);
   assert.equal(on("@pi review", { result: still }).history.settled, undefined);
   assert.equal(on(both[1].body, { result: still, head: "c".repeat(40) }).history.settled, undefined, "a commit nobody reviewed yet");
+  second.reviews.at(-1).state = "DISMISSED";
+  assert.equal(on(both[1].body, { result: answer([]), head: "c".repeat(40) }).history.settled, undefined, "a dismissed review is not brought back");
 });
 
 test("a dismissal written while the last run was at work is not lost", () => {
