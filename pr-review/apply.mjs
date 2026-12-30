@@ -2,7 +2,6 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { api, env, fail, run, setOutput, summary, warn, paginate } from "../lib/common.mjs";
-import { textOf } from "./declines.mjs";
 import { checkpoint, publication } from "./lifecycle.mjs";
 import { postWithRecovery } from "./post.mjs";
 import { hasReviewOrder, leakedSecrets, reviewsToCollapse, staleBlockingReviews } from "./review.mjs";
@@ -34,7 +33,6 @@ try {
     partial: partialDiff,
     delta: history.since_last_review ? readFileSync(path.join(contextDir, history.since_last_review), "utf8") : "",
     repo,
-    textOf: (file) => textOf(path.join(history.root ?? "", file)),
     server: env("GITHUB_SERVER_URL", "https://github.com"),
   });
 } catch (error) {
@@ -51,7 +49,7 @@ summary(`Verdict: **${plan.verdict}** · event: \`${plan.event}\`\n`);
 
 summary(
   "Scope: " +
-    (history.settled ? "none, only what was settled" : history.scope) +
+    history.scope +
     " · round " +
     history.round +
     " · " +
@@ -60,7 +58,7 @@ summary(
     plan.fixed.length +
     " fixed · " +
     history.accepted.length +
-    " dismissals accepted"
+    " comments settled findings"
 );
 summary(`\nProduct code: ${plan.state.first} lines added at the first review, ${plan.lines} now.`);
 if (plan.state.deferred.length) {

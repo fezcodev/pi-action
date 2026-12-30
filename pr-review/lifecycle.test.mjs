@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import {
   assess,
   checkpoint,
-  parseCommand,
   prepareHistory,
   priorFindings,
   publication,
@@ -70,7 +69,7 @@ const history = (prior = previous, comments = [], snapshot = pr) =>
 test("single numbered review, stable numbers after dismissal, one-line clean approval", () => {
   assert.match(first.visible, /2 issues need attention/);
   assert.match(first.visible, /a%20b.js#L3/);
-  assert.match(first.visible, /@pi dismiss 1/);
+  assert.doesNotMatch(first.visible, /@pi/);
   const next = history(previous, [comment]);
   assert.deepEqual(
     next.open.map((f) => f.id),
@@ -104,44 +103,36 @@ test("changed triggers retire the old dismissal number, not neighboring findings
   assert.equal(plan(history(stored), result(stored.open)).reuse, true);
 });
 
-test("only unedited, later, authorized human commands against displayed IDs count", () => {
-  assert.equal(parseCommand("@pi dismiss 1"), null);
-  assert.equal(parseCommand("> @pi dismiss all skip"), null);
-  assert.deepEqual(parseCommand("@pi dismiss 1, 2 Already tracked").ids, [1, 2]);
-  for (const change of [
-    { author_type: "Bot" },
-    { updated_at: "later" },
-    { body: "@pi dismiss 1, 3 stale" },
-    { created_at: review.submitted_at, updated_at: review.submitted_at },
-    { body: "@pi dismiss all —" },
-  ]) {
-    assert.equal(history(previous, [{ ...comment, ...change }]).open.length, 2);
-  }
+test("only authorized human comments that name an open finding with a reason settle it", () => {
+  const ids = (body, change) => history(previous, [{ ...comment, body, ...change }]).open.map((f) => f.id);
+  for (const body of ["@pi dismiss 1", "> @pi dismiss all skip", "@pi dismiss all —", "@pi dismiss 1, 2", "@pi dismiss 3 stale", "@pi agent declines 1: no"])
+    assert.deepEqual(ids(body), [1, 2], body);
+  assert.deepEqual(ids(" \n @PI\tDISMISS 2 reason  \n"), [1]);
+  assert.deepEqual(ids("@pi dismiss 1, 2 Already tracked"), []);
+  assert.deepEqual(ids("@pi dismiss 2 404 is the expected answer"), [1]);
+  assert.deepEqual(ids("@pi dismiss all Already tracked"), []);
+  assert.deepEqual(ids("@pi dismiss all Already tracked", { created_at: review.submitted_at }), [1, 2], "he had not seen that review");
+  assert.deepEqual(ids(comment.body, { author_type: "Bot" }), [1, 2]);
   assert.equal(priorFindings(previous, [comment], () => false).open.length, 2);
-  assert.equal(history(previous, [{ ...comment, body: "@pi dismiss all Already tracked" }]).open.length, 0);
   assert.equal(history({ ...previous, event: "DISMISSED" }).open.length, 0);
 });
 
-test("ignored current commands explain rejection without repeating comment text or older commands", () => {
-  for (const [prior, change, pattern] of [
-    [previous, { updated_at: "later" }, /Edited/],
-    [previous, { body: "@pi dismiss 1" }, /reason/],
-    [previous, { body: "@pi dismiss 2, 9 private" }, /not open/],
-    [{ ...previous, afterPartial: true }, {}, /incomplete/],
-    [null, {}, /No open/],
-    [previous, {}, /permission/],
-  ]) {
-    const reasons = [];
-    const comments = [{ ...comment, ...change }];
-    const findings = priorFindings(prior, comments, () => false, (reason) => reasons.push(reason));
-    assert.deepEqual(findings.accepted, []);
-    assert.equal(reasons.length, 1);
-    assert.match(reasons[0], pattern);
-    assert.doesNotMatch(reasons[0], /private|unrelated/);
-  }
-  const old = { ...comment, created_at: "2025-01-01T00:00:00Z" };
-  priorFindings(previous, [old], assert.fail, assert.fail);
-  assert.deepEqual(parseCommand(" \n @PI\tDISMISS 2 reason  \n").ids, [2]);
+test("a finding that an agent left alone in plain words is settled for good, also when the last review did not see the comment", () => {
+  const early = { created_at: "2025-01-01T00:00:00Z" };
+  const says = (body) => ({ ...comment, ...early, body });
+  const open = (body) => history(previous, [says(body)]).open.map((f) => f.id);
+  const left = "Left finding 2 as it is: it only happens if two reviews start in the same second. (Written by the agent.)";
+  assert.deepEqual(open(left), [1]);
+  assert.deepEqual(open(`Fixed the first.\n\n- **Left finding #2 as it is:** rare.`), [1]);
+  assert.deepEqual(open("Left finding 1 as it is: not true.\nLeft finding 2 as it is: rare."), []);
+  assert.deepEqual(open("Left findings 1 and 2 as they are: not from this change."), []);
+  for (const body of [`> ${left}`, "Left finding 2 as it is:", "Left finding 2 as it is", "I left finding 2 as it is: rare.", "Left finding 9 as it is: rare."]) assert.deepEqual(open(body), [1, 2], body);
+  const next = plan(history(previous, [says(left)]), result([previous.open[0]]));
+  assert.doesNotMatch(next.visible, /Count|dismiss|Left finding/);
+  const after = history(checkpoint([{ ...review, body: next.body }], bot), [says(left)]);
+  assert.throws(() => plan(after, result([previous.open[0], two])), /dismissed/);
+  const approved = plan(after, result([], [1]));
+  assert.deepEqual([approved.event, approved.visible], ["APPROVE", "✅ No blocking issues."]);
 });
 
 test("only a same-head fallback comment is eligible for fallback reuse", () => {
@@ -217,7 +208,6 @@ test("partial reviews and other identities never become checkpoints; changed tar
   );
   assert.equal(interrupted.head, pr.head_sha);
   assert.equal(plan(history(interrupted), result(interrupted.open)).reuse, false);
-  assert.equal(history(interrupted, [comment]).open.length, 2);
   assert.equal(checkpoint([{ ...review, body: first.body, author: "someone[bot]" }], bot), null);
   const target = { ...pr, head_sha: "d".repeat(40), base: "other" };
   assert.equal(history(previous, [], target).last_reviewed_sha, null);

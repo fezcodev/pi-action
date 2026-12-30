@@ -12,8 +12,7 @@ import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
-import { checkpoint, partialMarker, prepareHistory, priorFindings, scope } from "./lifecycle.mjs";
-import { newDeclines } from "./declines.mjs";
+import { checkpoint, isForAction, partialMarker, prepareHistory, priorFindings, scope } from "./lifecycle.mjs";
 import { completedChecks } from "./evidence.mjs";
 import { api, env, fail, summary, warn } from "../lib/common.mjs";
 import { HISTORY_FILE, SINCE_LAST_REVIEW_FILE, parseRoundCap, reviewHistory } from "./review.mjs";
@@ -68,7 +67,7 @@ const history = reviewHistory(ours, headSha, roundCap, bot);
 const previous = checkpoint(reviews, bot);
 const comments = existsSync(path.join(contextDir, "issue-comments.json")) ? readJson("issue-comments.json") : [];
 const permissions = new Map();
-function canDismiss(login) {
+function canSettle(login) {
   if (!permissions.has(login)) {
     const response = api(
       "GET",
@@ -80,23 +79,12 @@ function canDismiss(login) {
   }
   return permissions.get(login);
 }
-const ignored = new Map();
-const findings = priorFindings(previous, comments, canDismiss, (reason) => {
-  ignored.set(reason, (ignored.get(reason) ?? 0) + 1);
-});
-for (const [reason, count] of ignored) summary(`- Ignored Pi dismissal (×${count}): ${reason}`);
-prepareHistory(history, pr, previous, findings, bot);
-history.seen = Math.max(previous?.seen ?? 0, ...comments.map((c) => c.id));
-if (previous) {
-  history.declines = newDeclines(previous, findings.open, comments, canDismiss, (reason) =>
-    summary(`- Ignored an agent's decline: ${reason}`)
-  );
-}
+prepareHistory(history, pr, previous, priorFindings(previous, comments, canSettle), bot);
 if (bot) {
   const save = (name, data) => writeFileSync(path.join(contextDir, name), JSON.stringify(data));
   save(
     "issue-comments.json",
-    comments.filter((c) => !/^\s*@pi\b/i.test(c.body))
+    comments.filter((c) => !isForAction(c.body))
   );
   save(
     "reviews.json",

@@ -128,16 +128,15 @@ test("approval denial reuses a fallback comment, but successful approval superse
   assert.equal(outputs().event, "APPROVE");
 });
 
-test("check pagination failure drops incomplete metadata and edited commands get a safe summary", (t) => {
-  const { dir, run, read } = github(t);
+test("check pagination failure drops incomplete metadata, and the reviewer never reads what a comment settles", (t) => {
+  const { run, read } = github(t);
   const head = "a".repeat(40);
   run(head, answer([bug]));
-  const comment = { author_type: "User", id: 1, body: "@pi dismiss 1 untrusted", created_at: "2026-01-01T02:00:00Z", updated_at: "later" };
-  run(head, answer([{ ...bug, id: 1 }]), [comment], { FAIL_PAGE: "true" });
+  const says = (id, body) => ({ author: "h", author_type: "User", id, body, created_at: "2026-01-01T02:00:00Z" });
+  run(head, answer([]), [says(1, "Left finding 1 as it is: rare."), says(2, "Looks fine.")], { FAIL_PAGE: "true" });
   assert.deepEqual(read("pr.json").checks, []);
-  const log = readFileSync(path.join(dir, "summary"), "utf8");
-  assert.match(log, /Ignored Pi dismissal.*Edited/);
-  assert.doesNotMatch(log, /untrusted/);
+  assert.deepEqual(read("issue-comments.json").map((c) => c.id), [2]);
+  assert.deepEqual(read("db.json").map((r) => r.state), ["CHANGES_REQUESTED", "APPROVED"]);
 });
 
 test("prefetch → apply: same finding updates existing checkpoint, authorized dismissal clears it, old block collapses", (t) => {
@@ -264,7 +263,6 @@ test("offline replay uses git objects, not uncommitted changes, and reports expe
     "pr-review-fusion/fusion-lib.mjs",
     "lib/common.mjs",
     "pr-review/format.mjs",
-    "pr-review/declines.mjs",
     "pr-review/lifecycle.mjs",
     "pr-review/review.mjs",
     "pr-review/contract.md",

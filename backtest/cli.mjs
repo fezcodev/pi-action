@@ -21,7 +21,7 @@ import { progress } from "./progress.mjs";
 import { verifyFindings } from "./verify.mjs";
 import { historicalContext } from "../pr-review/evidence.mjs";
 import { parseGithubOutput } from "../pr-review-fusion/fusion-lib.mjs";
-import { assess, checkpoint, prepareHistory, priorFindings, publication, scope } from "../pr-review/lifecycle.mjs";
+import { assess, checkpoint, isForAction, prepareHistory, priorFindings, publication, scope } from "../pr-review/lifecycle.mjs";
 import { parseRoundCap, reviewHistory } from "../pr-review/review.mjs";
 
 const string = { type: "string" };
@@ -142,7 +142,7 @@ function fusion({ pr, history, files, patch, delta, comments, grade, bundle }) {
     for (const name of ["reviews", "review-comments"]) write(name + ".json", []);
     write(
       "issue-comments.json",
-      comments.filter((c) => !/^\s*@pi\b/i.test(c.body))
+      comments.filter((c) => !isForAction(c.body))
     );
     if (git("ls-tree", pr.base_sha, "--", ".github/pi/review.md").startsWith("100")) {
       write("review-guidance.md", git("show", `${pr.base_sha}:.github/pi/review.md`));
