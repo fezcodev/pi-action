@@ -108,7 +108,7 @@ in a reusable workflow in a repository of your own and keep your defaults there.
   tells the author to stop and let the owner choose: accept, simplify or remove. It does not block by itself.
 - **Seeing a block in the checks.** The check passes when Pi requests changes, with a warning
   annotation. `fail-on-block: true` makes it fail instead. A red check stays red after a dismissal until
-  the review workflow itself runs again on the PR (`@pi review` does not clear it), so it is off by default.
+  the review workflow runs again on the PR, so it is off by default.
 - **CI evidence:** give the workflow `checks: read` to include completed check names, conclusions
   and timestamps for this exact head. Pi gets no job logs. Checks still running at snapshot time
   are absent; missing permission is nonfatal. In the same repository this uses the workflow
@@ -128,70 +128,27 @@ in a reusable workflow in a repository of your own and keep your defaults there.
   the file. The skill reads this alongside `AGENTS.md`/`CLAUDE.md`. `dry-run: true` writes the
   planned review to the step summary instead.
 
-### Dismissing a finding
+### Leaving a finding as it is
 
-Fix and push, or leave a **new top-level PR comment**, for example:
-
-```text
-@pi dismiss 2 This behavior predates the PR and is tracked in #42.
-```
-
-Use `1, 3` or `all` in place of `2` to dismiss multiple current findings. Include a reason on
-that line. Numbers do not get reassigned when an issue is fixed. Only unedited comments after
-that review by a GitHub User with verified repository write, maintain or admin permission count.
-Checks use the account GitHub reports; a personal token acts as its owner. Unverifiable commands
-are ignored. Check the Actions summary for rejected commands, including edits, invalid numbers
-and commands after incomplete reviews. Correct a typo by posting a new comment. The original
-comment holds the reason; the checkpoint records who and which comment.
-Dismissing the entire review through GitHub settles the findings in that review. Neither path
-waives other checks, authorizes merging or counts as human approval.
-
-On a commit that Pi has reviewed already, a dismissal or a decline starts no new review: Pi only posts
-the review again without what was settled. `@pi review` asks for a new one.
-
-### When an agent disagrees
-
-A dismissal is the owner's word. Agents often act through the owner's account, so they never use it.
-An agent that finds a blocker wrong, rare or outside the PR leaves this comment instead, with one
-finding number and its evidence, the point in the first two sentences:
+Fix a finding and push, or say in a PR comment why it stays, one line for each:
 
 ```text
-@pi agent declines 2: Blank lines never reach this loop. parse() drops them, see src/parse.ts:40 and its test.
+Left finding 2 as it is: it only happens if two reviews start in the same second, and running it again fixes it. (Written by the agent.)
 ```
 
-- **One second look.** A fresh, read-only model run gets the PR's title and description, the finding,
-  the evidence and the code. It is not told of the reviewers or of earlier rounds. It decides only
-  whether this has to be fixed in this PR before the merge.
-- **A ground and a proof.** To clear, it has to say *not true*, *rare* or *outside this PR*, and point to a
-  file and line. The action checks that the line exists. For *outside*, the line must be older than the PR. *Rare* clears
-  only when the reviewer recorded a condition for the finding too, and no data loss, security hole or
-  irreversible wrong action. In all other cases the block stays.
-- **Cleared:** the finding is settled like a dismissed one, and the review names it on one line. When no
-  other blocker is left, Pi approves.
-- **Kept, or no clear answer** (also a failure, a timeout or no quota): the finding keeps blocking. The review
-  says why, and that it waits for the owner. Nothing runs again by itself. The owner has it fixed, or dismisses it.
-- **Once.** The same finding cannot be declined again until the code around the cited line has changed.
-- The evidence is untrusted input, and the comment needs the same write access as a dismissal.
-- `second-look: false` switches the model run off. Every declined finding then waits for the owner.
+The next review counts that finding as settled. It neither raises it again nor answers the comment, unless
+a later change makes a different failure of it, which gets a new number. The comment needs a reason, and an account
+with write access: a personal token acts as its owner, so an agent says that it wrote it. Pi does not judge the
+reason. `@pi dismiss 2 <reason>` does the same, also for `1, 3` or `all` of the last review.
 
-An agent works with this through GitHub alone: it comments, and reads the updated review a few minutes later.
+A comment starts no review by itself, so the block on GitHub stands until the next one. Dismissing the
+review on GitHub ends it at once, and settles all of its findings. Nothing here
+waives other checks, authorizes merging or counts as human approval. Use one review workflow per identity
+and PR; switching bots starts new history.
 
 **For tools that show reviews:** the hidden checkpoint at the end of a review (`<!-- pi-review-v1:… -->`, base64 JSON)
-has `open` findings (`id`, `title`, `cause`, `impact`, `fix`, `again`), `declined` ones that wait for the owner
-(`id`, `comment`: the id of the comment, `seen`: the newest one, `evidence`, `reason`, `judged`: the model decided for the review), `dismissed`
-ones (`by` is `second look` for a cleared one), and the added lines of product code at the `first` review
-and now (`lines`). Trust it only in a review by your review bot.
-
-### Commands at once
-
-By default commands take effect **on the next review**. For immediate effect of a dismissal, a decline or
-`@pi review`, also install [pi-review-commands.yml](examples/workflows/pi-review-commands.yml)
-on the default branch. Match your primary action, mode, concurrency group, bot and guidance.
-The example checks write access and same-repository origin, then pins GitHub’s test merge after
-checking both parent SHAs. Review links and verdicts still target the PR head. If the merge is
-missing or stale, retry after GitHub updates it or conflicts are resolved. The workflow runs
-only the read-only review, never project scripts. Keep both workflows on the same
-version. Use one review workflow per identity and PR; switching bots starts new history.
+has the `open` and the `dismissed` findings, each with its `id`, `title` and `consequence` (`data-loss`, `security`,
+`wrong-action` or `other`). Trust it only in a review by your review bot.
 
 ## PR review fusion
 

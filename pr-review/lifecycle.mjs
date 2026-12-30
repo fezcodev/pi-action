@@ -1,4 +1,3 @@
-import { codeAt } from "./declines.mjs";
 import { decodeReport } from "./format.mjs";
 import { footer } from "../lib/common.mjs";
 import { REVIEW_MARKER, addedLines, parseResult, planReview, productLines } from "./review.mjs";
@@ -29,15 +28,18 @@ export function checkpoint(reviews, bot) {
   };
 }
 
-export function parseCommand(body) {
-  const match = /^@pi[ \t]+dismiss[ \t]+(all|[1-9]\d*(?:[ \t]*,[ \t]*[1-9]\d*)*)[ \t]+(.+)$/i.exec(body?.trim());
-  if (!match) return null;
-  const reason = match[2].replace(/^[-—: ]+/, "").trim();
-  if (!reason || /^[,\d\s]+$/.test(reason)) return null;
-  return { ids: match[1].toLowerCase() === "all" ? "all" : match[1].split(",").map(Number), reason };
+/** The numbers a comment settles: an agent's "Left finding 2 as it is: why", one or more, or the owner's `@pi dismiss 2 why`. */
+export function settledBy(body) {
+  const command = /^\s*@pi[ \t]+dismiss[ \t]+(all|[1-9]\d*(?:[ \t]*,[ \t]*[1-9]\d*)*)[ \t]+[-—: ]*[^-—:,\d\s]/i.exec(body);
+  if (command?.[1].toLowerCase() === "all") return "all";
+  const left = /^[-*_ \t]*left findings? ([\d#, and]*\d) as (?:it is|they are)[*_ \t]*:[*_ \t]*\S/gim;
+  return [...(command ? [command] : body.matchAll(left))].flatMap(([, ids]) => ids.match(/\d+/g).map(Number));
 }
 
-export function priorFindings(previous, comments, canDismiss, onIgnored = () => {}) {
+/** Not for the reviewer: a comment to the action settles something, and is no claim to weigh. */
+export const isForAction = (body) => /^\s*@pi\b/i.test(body) || settledBy(body).length > 0;
+
+export function priorFindings(previous, comments, canSettle) {
   let open = previous?.open ?? [];
   const dismissed = [...(previous?.dismissed ?? [])];
   const accepted = [];
@@ -45,32 +47,15 @@ export function priorFindings(previous, comments, canDismiss, onIgnored = () => 
     dismissed.push(...open.map((f) => ({ ...f, by: "GitHub review dismissal" })));
     open = [];
   }
-  for (const comment of comments) {
-    if (comment.author_type !== "User" || !/^\s*@pi[ \t]+dismiss\b/i.test(comment.body)) continue;
-    // Written while the last run was at work, which posted its review after it and did not see it.
-    const missed = comment.id > previous?.seen;
-    if (previous && !missed && Date.parse(comment.created_at) < Date.parse(previous.submitted)) continue;
-    const command = parseCommand(comment.body);
-    let reason;
-    if (!comment.id || comment.updated_at !== comment.created_at)
-      reason = "Edited or unidentified comment. Post a new command.";
-    else if (!command) reason = "Expected @pi dismiss followed by finding numbers or all, then a reason on the same line.";
-    else if (previous?.afterPartial) reason = "The last review was incomplete. Wait for a complete review.";
-    else if (!open.length) reason = "No open findings from a complete review.";
-    else if (!(missed && command.ids !== "all") && !(Date.parse(comment.created_at) > Date.parse(previous.submitted))) reason = "Comment must follow the review.";
-    else if (command.ids !== "all" && !command.ids.every((id) => open.some((f) => f.id === id)))
-      reason = "One or more finding numbers are not open. Use the current review's numbers.";
-    else if (!canDismiss(comment.author)) reason = "Could not verify repository write permission.";
-    if (reason) {
-      onIgnored(reason);
-      continue;
-    }
-    const ids = command.ids === "all" ? open.map((f) => f.id) : command.ids;
-    dismissed.push(
-      ...open.filter((f) => ids.includes(f.id)).map((f) => ({ ...f, by: comment.author, comment: comment.id }))
-    );
-    open = open.filter((f) => !ids.includes(f.id));
-    accepted.push(comment.id);
+  for (const { id, author, author_type: type, created_at: at, body } of comments) {
+    const ids = type === "User" ? settledBy(body) : [];
+    // No complete review gives a number twice, so it counts whenever it was written. "all" is what stood in the last review.
+    const isMeant = (f) => (ids === "all" ? Date.parse(at) > Date.parse(previous.submitted) : ids.includes(f.id));
+    const settled = open.filter(isMeant);
+    if (!settled.length || !canSettle(author)) continue;
+    dismissed.push(...settled.map((f) => ({ ...f, by: author, comment: id })));
+    open = open.filter((f) => !settled.includes(f));
+    accepted.push(id);
   }
   return { open, dismissed, accepted };
 }
@@ -218,17 +203,9 @@ export function publication({
   repo,
   model,
   delta = "",
-  textOf = () => "",
   server = "https://github.com",
 }) {
-  if (history.settled) {
-    // Nothing was reviewed: the last review stands, without what was settled since.
-    pr = { ...pr, base_sha: history.previous.baseSha };
-    partial = false;
-  }
-  const assessed = history.settled
-    ? { open: history.open, next: history.next, verdict: history.open.length ? "request-changes" : "approve", step: "", fixed: [], deferred: [] }
-    : assess(result, history, files);
+  const assessed = assess(result, history, files);
   const { open, next } = assessed;
   const verdict = open.length ? "request-changes" : "approve";
   const previous = history.previous;
@@ -253,11 +230,6 @@ export function publication({
     previous.baseSha === pr.base_sha &&
     previous.open.length === open.length &&
     open.every((f, i) => f.id === previous.open[i].id && f.path === previous.open[i].path);
-  // The code of a decline just judged is taken here: only now is it known which line the finding is on.
-  const declined = (history.declined ?? []).flatMap((d) => {
-    const f = open.find((f) => f.id === d.id);
-    return f ? [{ ...d, code: d.code ?? codeAt(textOf(f.path), f.line) }] : [];
-  });
   const step = (same && previous.step) || assessed.step;
   const event = partial && !open.length ? "COMMENT" : planReview({ verdict }, mode).event;
   const expected = { APPROVE: "APPROVED", REQUEST_CHANGES: "CHANGES_REQUESTED", COMMENT: "COMMENTED" }[event];
@@ -281,32 +253,23 @@ export function publication({
     open,
     resolutions: assessed.fixed,
     dismissed: history.dismissed,
-    declined,
-    // The newest comment that this run knew of.
-    seen: history.seen,
     next,
     step,
     raised: [...new Set([...raised, ...open.map((f) => f.path)])],
     deferred: [...recorded.values()].slice(-40),
     first,
-    lines,
     grown,
   };
   const metadata = partial
     ? partialMarker
     : `<!-- pi-review-v1:${Buffer.from(JSON.stringify(state)).toString("base64")} -->`;
-  const cleared = history.dismissed
-    .filter((f) => f.by === "second look")
-    .map((f) => `<sub>An agent declined finding ${f.id}, “${f.title}”, and a second look cleared it: ${f.reason}</sub>`);
-  let visible = [partial ? "⚠️ Incomplete diff. This is not an approval." : "✅ No blocking issues.", ...cleared].join("\n\n");
+  let visible = partial ? "⚠️ Incomplete diff. This is not an approval." : "✅ No blocking issues.";
   if (open.length) {
     const items = open.map((f) => {
       const file = files.find((file) => file.filename === f.path);
       const sha = file.status === "removed" ? pr.base_sha : pr.head_sha;
       const link = `${server}/${repo}/blob/${sha}/${f.path.split("/").map(encodeURIComponent).join("/")}#L${f.line}`;
-      const no = declined.find((d) => d.id === f.id);
-      const waits = no ? `\n\n> An agent declined this, and it waits for the owner. ${no.judged ? "A second look kept it: " : ""}${no.reason}` : "";
-      return `**${f.id}. ${f.title}**  \n[\`${f.path}:${f.line}\`](${link})\n\n${f.cause} ${f.impact} ${f.again ? REMOVE_FIRST : ""}${f.fix}${waits}`;
+      return `**${f.id}. ${f.title}**  \n[\`${f.path}:${f.line}\`](${link})\n\n${f.cause} ${f.impact} ${f.again ? REMOVE_FIRST : ""}${f.fix}`;
     });
     visible = [
       partial ? "⚠️ Incomplete diff." : "",
@@ -316,10 +279,6 @@ export function publication({
         : "",
       step,
       ...items,
-      ...cleared,
-      partial
-        ? ""
-        : `<sub>Push a fix. An agent that disagrees comments \`@pi agent declines ${open[0].id}: <evidence>\` for one second look, and never dismisses. The owner can \`@pi dismiss ${open[0].id} <reason>\`.</sub>`,
     ]
       .filter(Boolean)
       .join("\n\n");
