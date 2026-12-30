@@ -183,6 +183,17 @@ test("a comment that an earlier run took in already starts no new review, and `@
   assert.equal(on(both[1].body, { result: still, head: "c".repeat(40) }).history.settled, undefined, "a commit nobody reviewed yet");
 });
 
+test("a dismissal written while the last run was at work is not lost", () => {
+  const previous = { submitted: "2026-01-01T03:00:00Z", seen: 11, open: [{ id: 1 }, { id: 2 }], dismissed: [] };
+  const why = [];
+  const settle = (comments, over = {}) => priorFindings({ ...previous, ...over }, comments, () => true, (reason) => why.push(reason)).open.map((f) => f.id);
+  assert.deepEqual(settle([says(11, "@pi dismiss 1 Seen."), says(12, "@pi dismiss 2 Known.")]), [1]);
+  assert.deepEqual(settle([says(12, "@pi dismiss 2 Known.")], { seen: undefined }), [1, 2], "a checkpoint of before");
+  assert.deepEqual(why, []);
+  assert.deepEqual(settle([says(12, "@pi dismiss all Known.")]), [1, 2], "he had not seen that review");
+  assert.deepEqual(why, ["Comment must follow the review."]);
+});
+
 test("a dismissal on a reviewed commit starts no new review; on a new commit the reviewers run", (t) => {
   const run = world(t);
   const dismissed = run([says(11, "@pi dismiss 1 Known.")]);

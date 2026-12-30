@@ -47,7 +47,9 @@ export function priorFindings(previous, comments, canDismiss, onIgnored = () => 
   }
   for (const comment of comments) {
     if (comment.author_type !== "User" || !/^\s*@pi[ \t]+dismiss\b/i.test(comment.body)) continue;
-    if (previous && Date.parse(comment.created_at) < Date.parse(previous.submitted)) continue;
+    // Written while the last run was at work, which posted its review after it and did not see it.
+    const missed = comment.id > previous?.seen;
+    if (previous && !missed && Date.parse(comment.created_at) < Date.parse(previous.submitted)) continue;
     const command = parseCommand(comment.body);
     let reason;
     if (!comment.id || comment.updated_at !== comment.created_at)
@@ -55,7 +57,7 @@ export function priorFindings(previous, comments, canDismiss, onIgnored = () => 
     else if (!command) reason = "Expected @pi dismiss followed by finding numbers or all, then a reason on the same line.";
     else if (previous?.afterPartial) reason = "The last review was incomplete. Wait for a complete review.";
     else if (!open.length) reason = "No open findings from a complete review.";
-    else if (!(Date.parse(comment.created_at) > Date.parse(previous.submitted))) reason = "Comment must follow the review.";
+    else if (!(missed && command.ids !== "all") && !(Date.parse(comment.created_at) > Date.parse(previous.submitted))) reason = "Comment must follow the review.";
     else if (command.ids !== "all" && !command.ids.every((id) => open.some((f) => f.id === id)))
       reason = "One or more finding numbers are not open. Use the current review's numbers.";
     else if (!canDismiss(comment.author)) reason = "Could not verify repository write permission.";
@@ -280,6 +282,8 @@ export function publication({
     resolutions: assessed.fixed,
     dismissed: history.dismissed,
     declined,
+    // The newest comment that this run knew of.
+    seen: history.seen,
     next,
     step,
     raised: [...new Set([...raised, ...open.map((f) => f.path)])],
