@@ -86,7 +86,7 @@ const findings = priorFindings(previous, comments, canDismiss, (reason) => {
 });
 for (const [reason, count] of ignored) summary(`- Ignored Pi dismissal (×${count}): ${reason}`);
 prepareHistory(history, pr, previous, findings, bot);
-history.seen = Math.max(0, ...comments.map((c) => c.id));
+history.seen = Math.max(previous?.seen ?? 0, ...comments.map((c) => c.id));
 if (previous) {
   history.declines = newDeclines(previous, findings.open, comments, canDismiss, (reason) =>
     summary(`- Ignored an agent's decline: ${reason}`)
