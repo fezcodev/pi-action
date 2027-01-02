@@ -48,5 +48,6 @@ jobs:
           #   Focus on backwards-compatible API changes and SQL migrations.
           # instructions-file: .github/pi/review.md
           # mode: comment             # never approve or block, just comment
+          # review-drafts: false      # wait until a draft is marked ready
           # app-client-id: ${{ vars.PI_APP_CLIENT_ID }}        # post as your App instead of
           # app-private-key: ${{ secrets.PI_APP_PRIVATE_KEY }} # github-actions[bot]

@@ -70,6 +70,12 @@ inputs:
       blockers. Incremental review starts with the first reliable delta. Whole number from 1 to 20.
     required: false
     default: '3'
+  review-drafts:
+    description: >-
+      `false` skips a draft until it is marked ready; the workflow then needs `ready_for_review` among its types.
+      Re-running a skipped run still reviews the draft.
+    required: false
+    default: 'true'
   fail-on-block:
     description: >-
       `true` fails the step when the review requests changes, so the check is red. It stays red until
@@ -177,7 +183,7 @@ inputs:
 
 outputs:
   skipped:
-    description: '`true` when nothing ran (closed PR, draft, bot-authored PR, or the head moved past head-sha).'
+    description: '`true` when nothing ran (closed PR, draft with review-drafts off, bot-authored PR, or the head moved past head-sha).'
     value: ${{ steps.gate.outputs.run != 'true' }}
   verdict:
     description: '`approve` or `request-changes`, as judged by the fused review.'
@@ -267,6 +273,7 @@ runs:
         PI_PR: ${{ inputs.pr-number }}
         PI_EXPECTED_SHA: ${{ inputs.head-sha }}
         PI_EXPECTED_BASE: ${{ inputs.base-ref }}
+        PI_REVIEW_DRAFTS: ${{ inputs.review-drafts }}
         PI_FETCH_CHECKS: ${{ (inputs.repository == github.repository || inputs.app-client-id == '' || inputs.app-checks-read == 'true') && 'true' || 'false' }}
         PI_CHECKS_TOKEN: ${{ inputs.repository == github.repository && github.token || '' }}
         PI_REVIEW_BOT: ${{ steps.read-token.outputs.app-slug && format('{0}[bot]', steps.read-token.outputs.app-slug) || (inputs.github-token == github.token && 'github-actions[bot]') || 'resolve-viewer' }}
@@ -281,9 +288,8 @@ runs:
         if [ "$PI_REPO" = "$GITHUB_REPOSITORY" ] && [ "$PI_PR" = "$PI_EVENT_PR" ]; then
           PI_EXPECTED_SHA="${PI_EXPECTED_SHA:-$PI_EVENT_SHA}"
           PI_EXPECTED_BASE="${PI_EXPECTED_BASE:-$PI_EVENT_BASE}"
-          # A draft waits until it is marked ready. Ask GitHub, not the event: after a push and "ready" at once, the only
-          # run on the new commit can come from the push and still say draft. A rerun is a wish for a review now.
-          [ "$GITHUB_RUN_ATTEMPT" != 1 ] || drafts_wait=true
+          # A rerun is a wish for a review now.
+          if [ "$PI_REVIEW_DRAFTS" = false ] && [ "$GITHUB_RUN_ATTEMPT" = 1 ]; then skip_draft=true; fi
         elif [ -n "$PI_EVENT_PR" ] && [ -z "$PI_EXPECTED_SHA" ]; then
           echo "::error title=pi-pr-review-fusion::Reviewing #${PI_PR} from a pull_request run for #${PI_EVENT_PR} needs head-sha for the checkout you made."; exit 1
         fi
@@ -300,7 +306,8 @@ runs:
           run=false; echo "::notice title=pi-pr-review-fusion::Skipping #${PI_PR}: it is ${state}."
         elif [ "$type" != "User" ]; then
           run=false; echo "::notice title=pi-pr-review-fusion::Skipping #${PI_PR}: opened by ${login} (${type}); Pi reviews human-authored PRs only."
-        elif [ -n "${drafts_wait:-}" ] && [ "$(jq -r .draft "$work/in/pr.json")" = true ]; then
+        # Live state, not the event's: after a push and "ready" at once, the only run on the new commit can still say draft.
+        elif [ -n "${skip_draft:-}" ] && [ "$(jq -r .draft "$work/in/pr.json")" = true ]; then
           run=false; echo "::notice title=pi-pr-review-fusion::Skipping #${PI_PR}: it is a draft. Mark it ready for a review, or re-run this workflow run to get one now."
         elif [ -n "$PI_EXPECTED_SHA" ] && [ "$PI_EXPECTED_SHA" != "$sha" ]; then
           run=false; echo "::notice title=pi-pr-review-fusion::Skipping #${PI_PR}: head is ${sha:0:7}, not the checked-out ${PI_EXPECTED_SHA:0:7}; the run for the newer push reviews it."
