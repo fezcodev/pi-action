@@ -256,7 +256,8 @@ runs:
         if [ "$PI_REPO" = "$GITHUB_REPOSITORY" ] && [ "$PI_PR" = "$PI_EVENT_PR" ]; then
           PI_EXPECTED_SHA="${PI_EXPECTED_SHA:-$PI_EVENT_SHA}"
           PI_EXPECTED_BASE="${PI_EXPECTED_BASE:-$PI_EVENT_BASE}"
-          # A draft waits for the run that starts when it is marked ready. A rerun is somebody's wish for a review now.
+          # A draft waits until it is marked ready. Ask GitHub, not the event: after a push and "ready" at once, the only
+          # run on the new commit can come from the push and still say draft. A rerun is a wish for a review now.
           [ "$GITHUB_RUN_ATTEMPT" != 1 ] || drafts_wait=true
         elif [ -n "$PI_EVENT_PR" ] && [ -z "$PI_EXPECTED_SHA" ]; then
           # The default checkout is the triggering PR; without head-sha nothing ties it to this one.
