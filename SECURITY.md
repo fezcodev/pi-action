@@ -26,5 +26,7 @@ Older tags are not patched.
   model can re-encode a value it has seen.
 - `pr-review` gives the agent read-only tools and no write token. A separate step mints or uses the
   posting token after the agent exits.
+- `private-programs` gives a review copies of other private repositories. The action refuses them unless GitHub says that the
+  reviewed repository is private. The keys reach only the step that fetches the copies. Never store such a key in a public repository.
 - Pin a full tag or commit SHA in workflows where a change to this action must not reach your CI
   without review.
