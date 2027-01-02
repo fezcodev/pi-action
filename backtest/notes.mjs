@@ -12,5 +12,5 @@ export function add(text, file) {
 
 /** The newest notes, newest first. */
 export function recent(count, file) {
-  return load(file).slice(0, count).reverse();
+  return load(file).reverse().slice(0, count);
 }
