@@ -174,6 +174,27 @@ test("prefetch → apply: same finding updates existing checkpoint, authorized d
   assert.equal(readFileSync(path.join(dir, "collapsed"), "utf8"), "yes");
 });
 
+test("a draft waits until it is marked ready, unless somebody asks for the review", (t) => {
+  const { dir } = github(t);
+  for (const action of ["pr-review", "pr-review-fusion"]) {
+    const step = readFileSync(path.join(import.meta.dirname, "..", action, "action.yml"), "utf8");
+    const [block] = /^ +if \[ "\$PI_REPO" = "\$GITHUB_REPOSITORY" \][^]*?^ {8}fi\n(?= +if \[ "\$run" = "true" \])/m.exec(step);
+    const runs = (pr, extra) => {
+      const live = JSON.stringify({ state: "open", author_type: "User", author: "h", base: "main", head_sha: "new", ...pr });
+      const event = { PI_EVENT_PR: "10", PI_EVENT_SHA: "new", PI_EVENT_BASE: "main", GITHUB_RUN_ATTEMPT: "1", ...extra };
+      const env = { PATH: process.env.PATH, RUNNER_TEMP: dir, GITHUB_REPOSITORY: "org/repo", PI_REPO: "org/repo", PI_PR: "10", PI_EXPECTED_SHA: "", PI_EXPECTED_BASE: "", LIVE: live, ...event };
+      const script = `set -euo pipefail; gh() { echo "$LIVE"; }\n${block}\necho "run=$run"`;
+      return /run=(\w+)$/m.exec(execFileSync("bash", ["-c", script], { env, encoding: "utf8" }))[1];
+    };
+    assert.equal(runs({ draft: true }), "false");
+    assert.equal(runs({ draft: false }), "true");
+    assert.equal(runs({ draft: true }, { GITHUB_RUN_ATTEMPT: "2" }), "true");
+    assert.equal(runs({ draft: true }, { PI_EVENT_PR: "", PI_EVENT_SHA: "", PI_EVENT_BASE: "" }), "true");
+    // Marked ready in the same second as a push: the run for the older commit leaves it to the newer one.
+    assert.equal(runs({ draft: false }, { PI_EVENT_SHA: "old" }), "false");
+  }
+});
+
 test("a refused diff comes from the compare endpoint, also with escape codes; only without that is the review partial", (t) => {
   const { dir, run, read } = github(t);
   for (const action of ["pr-review", "pr-review-fusion"]) {

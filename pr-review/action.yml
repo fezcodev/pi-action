@@ -155,7 +155,7 @@ inputs:
 
 outputs:
   skipped:
-    description: '`true` when nothing ran (closed PR, bot-authored PR, or the head moved past head-sha).'
+    description: '`true` when nothing ran (closed PR, draft, bot-authored PR, or the head moved past head-sha).'
     value: ${{ steps.gate.outputs.run != 'true' }}
   verdict:
     description: '`approve` or `request-changes`, as judged by the agent.'
@@ -256,6 +256,8 @@ runs:
         if [ "$PI_REPO" = "$GITHUB_REPOSITORY" ] && [ "$PI_PR" = "$PI_EVENT_PR" ]; then
           PI_EXPECTED_SHA="${PI_EXPECTED_SHA:-$PI_EVENT_SHA}"
           PI_EXPECTED_BASE="${PI_EXPECTED_BASE:-$PI_EVENT_BASE}"
+          # A draft waits for the run that starts when it is marked ready. A rerun is somebody's wish for a review now.
+          [ "$GITHUB_RUN_ATTEMPT" != 1 ] || drafts_wait=true
         elif [ -n "$PI_EVENT_PR" ] && [ -z "$PI_EXPECTED_SHA" ]; then
           # The default checkout is the triggering PR; without head-sha nothing ties it to this one.
           echo "::error title=pi-pr-review::Reviewing #${PI_PR} from a pull_request run for #${PI_EVENT_PR} needs head-sha for the checkout you made."; exit 1
@@ -273,6 +275,8 @@ runs:
           run=false; echo "::notice title=pi-pr-review::Skipping #${PI_PR}: it is ${state}."
         elif [ "$type" != "User" ]; then
           run=false; echo "::notice title=pi-pr-review::Skipping #${PI_PR}: opened by ${login} (${type}); Pi reviews human-authored PRs only."
+        elif [ -n "${drafts_wait:-}" ] && [ "$(jq -r .draft "$work/in/pr.json")" = true ]; then
+          run=false; echo "::notice title=pi-pr-review::Skipping #${PI_PR}: it is a draft. Mark it ready for a review, or re-run this workflow run to get one now."
         elif [ -n "$PI_EXPECTED_SHA" ] && [ "$PI_EXPECTED_SHA" != "$sha" ]; then
           run=false; echo "::notice title=pi-pr-review::Skipping #${PI_PR}: head is ${sha:0:7}, not the checked-out ${PI_EXPECTED_SHA:0:7}; the run for the newer push reviews it."
         elif [ -n "$PI_EXPECTED_BASE" ] && [ "$PI_EXPECTED_BASE" != "$(jq -r .base "$work/in/pr.json")" ]; then

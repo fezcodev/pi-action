@@ -34,7 +34,7 @@ your App's `<app-slug>[bot]`, or `github-actions[bot]` without one (see [Bot ide
 
 ## PR review
 
-`fezcodev/pi-action/pr-review@v1` posts one review per push: an approval for a clean PR, or
+`fezcodev/pi-action/pr-review@v1` reviews a PR once it is marked ready, and then each push: an approval for a clean PR, or
 "request changes" with `path:line` findings. Older Pi reviews on the PR are collapsed so only the
 newest stays expanded. Copy [`examples/workflows/pi-review.yml`](examples/workflows/pi-review.yml)
 into `.github/workflows/`:
@@ -60,6 +60,9 @@ in a reusable workflow in a repository of your own and keep your defaults there.
   read-only tools (`read,grep,find,ls`) and returns a verdict with structured findings. A deterministic
   step renders at most one new review, pinned to the reviewed commit. With no `write` or `bash`, prompt-injected PR
   text cannot alter that step or reach the gateway key.
+- **Drafts wait.** A run on a draft posts nothing and passes. Marking the PR ready starts the review, so keep
+  `ready_for_review` among the workflow's `types`. To get a draft reviewed now, re-run its newest run
+  (`gh run rerun <id>`). A workflow that is not started by the PR itself, and passes `pr-number`, reviews drafts too.
 - **Reviews the commit on disk.** When the PR's head has moved past the checked-out `head-sha` (a
   push mid-run, or re-running an old workflow), the run skips and the newer push's run reviews it.
 - **Identity:** `github-token` (default `GITHUB_TOKEN`, `github-actions[bot]`) or an App via
