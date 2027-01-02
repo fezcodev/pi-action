@@ -1,0 +1,2 @@
+/** Adds the numbers of a list. An empty list gives 0. */
+export const sum = (numbers) => numbers.reduce((total, n) => total + n, 0);
