@@ -12,7 +12,7 @@ import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
-import { checkpoint, isForAction, prepareHistory, priorFindings, scope, settledBy } from "./lifecycle.mjs";
+import { checkpoint, isForAction, prepareHistory, priorFindings, scope } from "./lifecycle.mjs";
 import { completedChecks } from "./evidence.mjs";
 import { api, env, fail, summary, warn } from "../lib/common.mjs";
 import { HISTORY_FILE, SINCE_LAST_REVIEW_FILE, parseRoundCap, reviewHistory } from "./review.mjs";
@@ -79,11 +79,6 @@ function canSettle(login) {
   return permissions.get(login);
 }
 prepareHistory(history, pr, previous, priorFindings(previous, comments, canSettle), bot);
-if (!previous) {
-  // Reviews without state may have drawn comments. Their numbers must not settle a new finding.
-  const left = comments.filter((c) => c.author_type === "User" && settledBy(c.body).length && canSettle(c.author));
-  history.next = 1 + Math.max(0, ...left.flatMap((c) => settledBy(c.body)).filter(Number.isSafeInteger));
-}
 if (bot) {
   const save = (name, data) => writeFileSync(path.join(contextDir, name), JSON.stringify(data));
   save(

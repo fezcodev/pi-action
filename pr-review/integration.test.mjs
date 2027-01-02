@@ -217,16 +217,13 @@ test("partial reviews keep round, numbers and what was left, and never approve",
   const complete = run("d".repeat(40), answer([]), [left]);
   assert.deepEqual([complete.at(-1).state, read("review-history.json").round], ["APPROVED", 3]);
 
-  // Partial reviews of older versions have no state: their rounds count, and comments on them settle nothing new.
+  // Partial reviews of older versions have no state, but they were rounds.
   const old = github(t);
   const db = old.run("a".repeat(40), answer([bug]), [], partial);
   db[0].body = db[0].body.replace(/<!-- pi-review-v1:.*/, "");
   writeFileSync(path.join(old.dir, "db.json"), JSON.stringify(db));
-  const first = old.run("d".repeat(40), answer([bug]), [left]);
-  assert.match(first.at(-1).body, /\*\*2\. Counting/);
+  old.run("d".repeat(40), answer([bug]));
   assert.equal(old.read("review-history.json").round, 2);
-  old.run("e".repeat(40), answer([{ ...bug, id: 2 }]), [left]);
-  assert.deepEqual(old.read("review-history.json").open.map((f) => f.id), [2]);
 });
 
 test("a rare case reaches the run summary only; a block warns, or fails the step when asked to", (t) => {
