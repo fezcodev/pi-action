@@ -1,0 +1,14 @@
+name: scratch-true
+run-name: "true ${{ github.event.action }} draft=${{ github.event.pull_request.draft }} ${{ github.event.pull_request.head.sha }}"
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, edited]
+jobs:
+  e:
+    runs-on: ubuntu-latest
+    concurrency:
+      group: scratch-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
+    steps:
+      - env: { GH_TOKEN: "${{ github.token }}" }
+        run: gh api repos/$GITHUB_REPOSITORY/pulls/30 --jq '"live draft=\(.draft) head=\(.head.sha)"'
