@@ -60,6 +60,10 @@ in a reusable workflow in a repository of your own and keep your defaults there.
   read-only tools (`read,grep,find,ls`) and returns a verdict with structured findings. A deterministic
   step renders at most one new review, pinned to the reviewed commit. With no `write` or `bash`, prompt-injected PR
   text cannot alter that step or reach the gateway key.
+- **Drafts** are reviewed like any other PR. With `review-drafts: false` they wait: a run on a draft posts nothing
+  and passes, and marking the PR ready starts the review. Keep `ready_for_review` among the workflow's `types`.
+  To get a waiting draft reviewed now, re-run its newest run (`gh run rerun <id>`). The setting does not touch a
+  workflow that the PR itself did not start and that passes `pr-number`.
 - **Reviews the commit on disk.** When the PR's head has moved past the checked-out `head-sha` (a
   push mid-run, or re-running an old workflow), the run skips and the newer push's run reviews it.
 - **Identity:** `github-token` (default `GITHUB_TOKEN`, `github-actions[bot]`) or an App via
