@@ -60,8 +60,17 @@ directory, and the review mode (`verdict` or `comment`). Do not read your proces
    - Keep a demonstrated material failure even if only one reviewer found it. Drop unsupported,
      immaterial, intentional, dismissed or unrelated claims. Do not demand unrelated improvements,
      speculative residual fixes or tests alone. Do not add optional notes.
-4. **Check the stated facts.** Add conditions a candidate left out, drop those that supported use
-   already includes, and correct the consequence. The action decides from them what blocks.
+4. **Check the stated facts.** The action decides from them what blocks, and candidates get them wrong
+   in both directions. For each finding ask: would the steps, together with this condition, come about
+   by themselves within a month of normal use by the people this program is for?
+   - If yes, it is no condition: drop it. An operation that takes a second or longer will be overlapped
+     by the next press, message, restart or lost connection. That is ordinary use and not `timing`;
+     `timing` is a moment too short to run into that way. What depends only on how long or how varied
+     normal content is, is not `rare-input`.
+   - If no, state it as a condition, also when the candidate has put it into the `steps`: an option or
+     setup that few use, a full queue, a field in an odd state, or several steps that seldom follow each
+     other in just this order.
+   - Correct the consequence. A serious one is what these steps do cause, not what they might lead to.
 5. Verify every prior open ID against the checkout even when candidates disagree. Preserve human dismissals. Recheck whether the original trigger still fails before retaining a number. Resolve it and use a new finding for a different cause, even on the same line.
 
 Return only the VERDICT and JSON described in `contract.md`.

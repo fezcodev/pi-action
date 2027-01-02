@@ -31,6 +31,7 @@ import {
   reviewerLimits,
   slotLabel,
   stripProviderPrefix,
+  thinkingLevels,
 } from "./fusion-lib.mjs";
 import { judgeNote, readerNote } from "./programs.mjs";
 
@@ -39,10 +40,12 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const RUNNER_PATH = path.resolve(__dirname, "..", "runner.mjs");
 
 let modelSlots;
+let reviewerThinking;
 let judgeModel;
 let judgeFallbacks;
 try {
   modelSlots = parseModelSlots(process.env.PI_FUSION_MODELS, "models");
+  reviewerThinking = thinkingLevels(process.env.PI_ACTION_THINKING, modelSlots);
   judgeModel = normalizeGatewayModel(env("PI_FUSION_JUDGE_MODEL") || modelSlots[0].model, "judge-model");
   judgeFallbacks = parseModels(process.env.PI_FUSION_JUDGE_FALLBACK_MODELS, "judge-fallback-models", {
     required: false,
@@ -62,7 +65,6 @@ const contextDir = env("PI_FUSION_CONTEXT_DIR");
 const workDir = env("PI_FUSION_WORK_DIR");
 const reviewerSkill = env("PI_ACTION_SKILL");
 const judgeSkill = env("PI_FUSION_JUDGE_SKILL");
-const reviewerThinking = env("PI_ACTION_THINKING", "medium");
 const judgeThinking = env("PI_FUSION_JUDGE_THINKING", "medium");
 const limits = reviewerLimits(process.env.PI_ACTION_MAX_TURNS, process.env.PI_ACTION_TIMEOUT_MINUTES);
 const judgeMaxTurns = env("PI_FUSION_JUDGE_MAX_TURNS", "25");
@@ -280,7 +282,7 @@ const reviewerPromises = modelSlots.map(async ({ model, fallbacks }, index) => {
     PI_ACTION_SKILL: reviewerSkill,
     PI_ACTION_MODEL: model,
     PI_ACTION_FALLBACK_MODELS: fallbacks.join("\n"),
-    PI_ACTION_THINKING: reviewerThinking,
+    PI_ACTION_THINKING: reviewerThinking[index],
   });
   return { ...run, slot: label };
 });

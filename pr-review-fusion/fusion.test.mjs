@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -15,6 +16,7 @@ import {
   reviewerLimits,
   slotLabel,
   stripProviderPrefix,
+  thinkingLevels,
 } from "./fusion-lib.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -103,6 +105,16 @@ test("parseModelSlots parses per-slot fallback chains and rejects empty or inval
   assert.throws(() => parseModelSlots("cpa/claude-opus-5-6 | "), /empty fallback/);
   assert.throws(() => parseModelSlots("  "), /at least one gateway model/);
   assert.throws(() => parseModelSlots("cpa/claude-opus-5-6 | openai/gpt-6.3-astra"), /gateway models/);
+});
+
+test("a thinking level goes with its model, one level goes for all, and a wrong number is refused", () => {
+  const levels = (raw, models) => thinkingLevels(raw, parseModelSlots(models));
+  const usual = readFileSync(path.join(__dirname, "action.yml"), "utf8").match(/\n  models:[\s\S]*?default: \|\n((?: {6}.*\n)+)/)[1];
+  assert.deepEqual(levels("", usual), ["high", "medium"]);
+  assert.deepEqual(levels(undefined, "gpt-6.3-astra | claude-opus-5-6, claude-opus-5-6, claude-sonnet-5"), ["medium", "high", "medium"]);
+  assert.deepEqual(levels(" low ", usual), ["low", "low"]);
+  assert.deepEqual(levels("medium, xhigh", usual), ["medium", "xhigh"]);
+  assert.throws(() => levels("high, medium", "gpt-6.3-astra"), /one for each of the 1 entries/);
 });
 
 test("formatModelLabel joins distinct models, collapses repeated fallback models, and appends a distinct judge", () => {

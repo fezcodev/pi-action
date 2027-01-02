@@ -153,6 +153,17 @@ export function parseModelSlots(raw, inputName = "models") {
   });
 }
 
+/** One thinking level per slot, also for its fallbacks. Left empty, a slot that starts with Claude Opus gets high and any other medium. */
+export function thinkingLevels(raw, slots) {
+  const levels = String(raw ?? "").split(/[,\n]/).map((level) => level.trim()).filter(Boolean);
+  if (!levels.length) return slots.map(({ model }) => (model.includes("claude-opus") ? "high" : "medium"));
+  if (levels.length === 1) return slots.map(() => levels[0]);
+  if (levels.length !== slots.length) {
+    throw new Error(`\`thinking\` must be one level, or one for each of the ${slots.length} entries of \`models\`; got ${levels.length}.`);
+  }
+  return levels;
+}
+
 /** Format the footer model label for a fused review. */
 export function formatModelLabel(reviewerModels, judgeModel = "") {
   const counts = new Map();

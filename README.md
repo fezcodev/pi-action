@@ -103,11 +103,11 @@ in a reusable workflow in a repository of your own and keep your defaults there.
 - **What blocks.** Every finding states facts: the steps that lead to it, what must also be true by bad
   luck or bad intent (rare input or setup, timing, a failure elsewhere, old state, an attacker), and what
   is lost. Code decides from them, not from a severity. A failure in ordinary use always blocks. One that
-  needs two of those kinds at once never does. One that needs a single kind blocks in the first review;
-  from the second reviewed commit on only for data loss, a security hole or a wrong action that cannot
-  be undone. Earlier blockers follow the same rule, by the facts first recorded for them.
-- **True, but not work for this PR.** Findings below that bar are not in the review. The run's summary
-  lists them, and the hidden checkpoint keeps them from being raised again.
+  needs two of those kinds at once never does. One that needs a single kind blocks only for data loss, a
+  security hole or a wrong action that cannot be undone. This holds in every round, for earlier blockers too, by
+  the facts first recorded for them. `pr-review` follows the same rule, though it was tested with `pr-review-fusion` only.
+- **True, but not work for this PR.** Findings below that bar are not in the review, and it does not say that there
+  are any. The run's summary lists them with the place and what goes wrong, and the hidden checkpoint keeps them from being raised again.
 - **Remove before repair.** A new blocker in a file that already drew one, or in code added since a
   review asked for changes, first asks whether that code can be removed or simplified.
 - **Growth alarm.** The checkpoint keeps the added lines of product code (no tests, docs or generated
@@ -160,7 +160,7 @@ has the `open` and the `dismissed` findings, each with its `id`, `title` and `co
 ## PR review fusion
 
 `fezcodev/pi-action/pr-review-fusion@v1` runs multiple gateway models in parallel (default
-`cpa/claude-opus-5-6` and `cpa/gpt-6.3-astra` at `thinking: medium`, each falling back to the other
+`cpa/claude-opus-5-6` at `thinking` high and `cpa/gpt-6.3-astra` at medium, each falling back to the other
 on quota cooldown via `|` per-slot fallbacks) in separate read-only sessions on one runner, then
 synthesizes their findings into a single review. Copy
 [`examples/workflows/pi-review-fusion.yml`](examples/workflows/pi-review-fusion.yml) into
