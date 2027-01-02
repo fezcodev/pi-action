@@ -9,12 +9,12 @@ export function total(items) {
 
 /** One page of invoices. The first page is page 1. */
 export function page(invoices, number, size) {
-  return invoices.slice(number * size, (number + 1) * size);
+  return invoices.slice((number - 1) * size, number * size);
 }
 
 /** True once the due date has passed. Both are ISO dates, such as 2027-01-31. */
 export function isOverdue(invoice, today) {
-  return invoice.due > today;
+  return invoice.due < today;
 }
 
 /** The exchange rate to the euro on a day, from `rates/<currency>.csv`. */
