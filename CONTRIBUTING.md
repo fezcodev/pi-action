@@ -32,7 +32,7 @@ gh workflow run smoke.yml --ref <branch> -f model=cpa/gpt-6.3-astra -f use-githu
 - One change per PR, with what changed, why, and what was tested in the description.
 - Inputs and outputs are a public contract. Additions are fine in `v1`; removing or renaming an
   input, output or default needs a new major version.
-- Bump `pi-version` and `provider-extension-version` in every `action.yml` together.
+- Bump `pi-version` and `provider-extension-version` in every `action.yml` together, and the provider's tag under `programs` in `pi-review.yml`.
 
 ## Releases
 

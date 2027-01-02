@@ -176,6 +176,24 @@ inputs:
     description: 'Upload the JSONL session transcripts (reviewers and synthesizer) as an artifact.'
     required: false
     default: 'true'
+  programs:
+    description: >-
+      Public GitHub repositories that this one works with, one per line: `owner/name@version | what it is | only these paths`.
+      Reviewers and verifier get a read-only copy of each. See "Programs beside the repository" in the README. Empty changes nothing.
+    required: false
+    default: ''
+  private-programs:
+    description: >-
+      The same for private repositories. Only for reviews of a private repository: the action asks GitHub, and refuses
+      them for a public one or when it cannot tell. Needs private-programs-keys.
+    required: false
+    default: ''
+  private-programs-keys:
+    description: >-
+      One line per private repository: `owner/name` and a read-only deploy key of it in base64. Only the step that fetches
+      the copies gets it, and it ends before the agents start. Never store it in a public repository.
+    required: false
+    default: ''
   working-directory:
     description: 'Directory holding the pull request checkout, where the agents run.'
     required: false
@@ -351,6 +369,21 @@ runs:
           echo "work=${work}"
         } >> "$GITHUB_OUTPUT"
 
+    - name: Fetch the programs beside the repository
+      id: programs
+      if: ${{ steps.gate.outputs.run == 'true' && (inputs.programs != '' || inputs.private-programs != '') }}
+      continue-on-error: true
+      shell: bash
+      env:
+        GH_TOKEN: ${{ steps.read-token.outputs.token || inputs.github-token }}
+        PI_RUN_TOKEN: ${{ github.token }}
+        PI_REPO: ${{ inputs.repository }}
+        PI_PROGRAMS: ${{ inputs.programs }}
+        PI_PRIVATE_PROGRAMS: ${{ inputs.private-programs }}
+        PI_PRIVATE_PROGRAMS_KEYS: ${{ inputs.private-programs-keys }}
+      working-directory: ${{ inputs.working-directory }}
+      run: node "${{ github.action_path }}/programs.mjs"
+
     - name: Revoke the read-only token
       if: ${{ always() && steps.read-token.outputs.token != '' && !contains(inputs.tools, 'bash') }}
       shell: bash
@@ -413,6 +446,7 @@ runs:
         PI_FUSION_REPO: ${{ inputs.repository }}
         PI_FUSION_PR: ${{ inputs.pr-number }}
         PI_FUSION_MODE: ${{ inputs.mode }}
+        PI_FUSION_PROGRAMS: ${{ steps.programs.outputs.dir }}
         GH_TOKEN: ''
         GITHUB_TOKEN: ''
       working-directory: ${{ inputs.working-directory }}

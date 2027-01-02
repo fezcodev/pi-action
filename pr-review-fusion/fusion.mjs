@@ -32,6 +32,7 @@ import {
   slotLabel,
   stripProviderPrefix,
 } from "./fusion-lib.mjs";
+import { judgeNote, readerNote } from "./programs.mjs";
 
 const TITLE = "pi-pr-review-fusion";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -65,6 +66,7 @@ const reviewerThinking = env("PI_ACTION_THINKING", "medium");
 const judgeThinking = env("PI_FUSION_JUDGE_THINKING", "medium");
 const limits = reviewerLimits(process.env.PI_ACTION_MAX_TURNS, process.env.PI_ACTION_TIMEOUT_MINUTES);
 const judgeMaxTurns = env("PI_FUSION_JUDGE_MAX_TURNS", "25");
+const programs = env("PI_FUSION_PROGRAMS");
 const onRateLimit = env("PI_ACTION_ON_RATE_LIMIT", "skip").toLowerCase();
 
 if (!repo || !prNumber || !contextDir || !workDir) {
@@ -274,7 +276,7 @@ const reviewerPromises = modelSlots.map(async ({ model, fallbacks }, index) => {
     "Do not discard a demonstrated regression merely because it needs an uncommon but supported sequence. Apply the publication threshold after tracing it.";
   const transcript = `${slug}-${stripProviderPrefix(model).replace(/[^a-zA-Z0-9._-]/g, "_")}`;
   const run = await runDecision(slug, transcript, {
-    PI_ACTION_PROMPT: prompt,
+    PI_ACTION_PROMPT: prompt + readerNote(programs),
     PI_ACTION_SKILL: reviewerSkill,
     PI_ACTION_MODEL: model,
     PI_ACTION_FALLBACK_MODELS: fallbacks.join("\n"),
@@ -394,7 +396,7 @@ const judgePrompt =
 process.stdout.write(`pi-pr-review-fusion: running skeptical verifier (${judgeModel}) across ${surviving.length} candidate review(s)...\n`);
 
 const judgeRes = await runDecision("judge", "judge", {
-  PI_ACTION_PROMPT: judgePrompt,
+  PI_ACTION_PROMPT: judgePrompt + judgeNote(programs),
   PI_ACTION_SKILL: judgeSkill,
   PI_ACTION_MODEL: judgeModel,
   PI_ACTION_FALLBACK_MODELS: judgeFallbacks.join("\n"),

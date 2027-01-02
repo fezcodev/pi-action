@@ -32,3 +32,8 @@ jobs:
         with:
           cliproxyapi-api-key: ${{ secrets.CLIPROXYAPI_API_KEY }}
           cliproxyapi-base-url: ${{ vars.CLIPROXYAPI_BASE_URL }}
+          # Public programs only: this repository is public, and so are its reviews.
+          programs: |
+            earendil-works/pi@pinned:README.md:`pi-version` | pi, the coding agent that the runner starts; documentation in packages/coding-agent/docs/, source in packages/*/src/ | README.md packages/coding-agent packages/agent packages/ai packages/tui
+            fezcodev/pi-extensions@@hank-warren/pi-cliproxyapi-provider@0.6.0 | the provider extension that connects pi to the gateway, in packages/pi-cliproxyapi-provider/ | packages/pi-cliproxyapi-provider
+            router-for-me/CLIProxyAPI@latest | CLIProxyAPI (CPA), the gateway that all model requests go through
