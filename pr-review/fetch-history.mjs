@@ -15,7 +15,7 @@ import path from "node:path";
 import { checkpoint, isForAction, prepareHistory, priorFindings, scope } from "./lifecycle.mjs";
 import { completedChecks } from "./evidence.mjs";
 import { api, env, fail, summary, warn } from "../lib/common.mjs";
-import { HISTORY_FILE, SINCE_LAST_REVIEW_FILE, parseRoundCap, reviewHistory } from "./review.mjs";
+import { HISTORY_FILE, SINCE_LAST_REVIEW_FILE, isFirstReview, parseRoundCap, reviewHistory } from "./review.mjs";
 
 const TITLE = "pi-pr-review";
 
@@ -62,7 +62,7 @@ if (process.env.PI_FETCH_CHECKS === "true") {
   }
   writeFileSync(path.join(contextDir, "pr.json"), JSON.stringify(pr));
 }
-const history = reviewHistory(reviews, headSha, roundCap, bot);
+const history = { ...reviewHistory(reviews, headSha, roundCap, bot), first_review: isFirstReview(reviews, bot) };
 const previous = checkpoint(reviews, bot);
 const comments = existsSync(path.join(contextDir, "issue-comments.json")) ? readJson("issue-comments.json") : [];
 const permissions = new Map();

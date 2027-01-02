@@ -18,6 +18,7 @@ import readline from "node:readline";
 import { pathToFileURL } from "node:url";
 
 import { inferOwner, parseModelSpecs, planModelChain, withModelSpecs } from "./lib/models.mjs";
+import { NOTES_TOOL } from "./pr-review-fusion/notes-tool.mjs";
 import { projectMessageThreads, providerStartupFailure, supportsMessageThreads } from "./lib/settings.mjs";
 
 // The extension registers models under this provider name: `cpa/<model-id>`.
@@ -355,8 +356,15 @@ const formatArgs = [...baseArgs, "--no-tools", "--thinking", "low"];
 const thinking = input("PI_ACTION_THINKING");
 if (thinking) baseArgs.push("--thinking", thinking);
 
+// `--notes <file>` adds one tool that writes this file and nothing else. An argument, so that no workflow's environment can set it.
+const notesFile = process.argv[3] === "--notes" ? process.argv[4] : "";
+if (notesFile) {
+  childEnv.PI_REVIEW_NOTES_FILE = notesFile;
+  baseArgs.push("--extension", path.join(import.meta.dirname, "pr-review-fusion", "notes-tool.mjs"));
+}
+
 const tools = input("PI_ACTION_TOOLS");
-if (tools) baseArgs.push("--tools", tools);
+if (tools) baseArgs.push("--tools", notesFile ? `${tools},${NOTES_TOOL}` : tools);
 
 for (const skill of input("PI_ACTION_SKILL").split("\n").map((s) => s.trim()).filter(Boolean)) {
   if (!existsSync(skill)) fail(`Skill path does not exist: ${skill}`);

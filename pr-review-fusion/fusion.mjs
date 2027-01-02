@@ -9,6 +9,9 @@
  * only one reviewer survives; otherwise runs an anonymized skeptical verifier judge
  * pass and emits standard `result`, `model-used`, `rate-limited` outputs for
  * `pr-review/apply.mjs`.
+ *
+ * In the first review of a pull request a third reader, the checklist reader, runs beside them. It can add findings
+ * for the judge, and its failure changes nothing for the others.
  */
 
 import { spawn } from "node:child_process";
@@ -20,8 +23,9 @@ import { env, fail, setOutput, summary, warn } from "../lib/common.mjs";
 import { decodeReport } from "../pr-review/format.mjs";
 import { HISTORY_FILE, parseResult } from '../pr-review/review.mjs';
 import { assess } from '../pr-review/lifecycle.mjs';
+import { CHECKLIST, checklistTask } from "./checklist.mjs";
 import {
-  decideFusionOutcome,
+  decideWithChecklist,
   formatModelLabel,
   normalizeGatewayModel,
   parseGithubOutput,
@@ -116,7 +120,7 @@ function prepareSlotContext(slotDir, seed) {
 }
 
 /** Spawn one isolated runner.mjs child process and capture its outputs and transcript. */
-function runSlot({ name, transcriptName, envOverrides }) {
+function runSlot({ name, transcriptName, envOverrides, runnerArgs }) {
   const slotDir = path.join(workDir, "runs", name);
   const slotHome = path.join(slotDir, "home");
   const slotTemp = path.join(slotDir, "tmp");
@@ -140,7 +144,7 @@ function runSlot({ name, transcriptName, envOverrides }) {
   };
 
   return new Promise((resolve) => {
-    const child = spawn(process.execPath, [RUNNER_PATH, "--review"], {
+    const child = spawn(process.execPath, [RUNNER_PATH, "--review", ...runnerArgs], {
       env: childEnv,
       stdio: ["ignore", "pipe", "pipe"],
     });
@@ -187,10 +191,10 @@ function extractFailureDetail(runResult) {
 // ---------------------------------------------------------------------------
 
 // Retry only a malformed decision, never an execution failure or quota skip.
-async function runDecision(name, transcriptName, envOverrides) {
+async function runDecision(name, transcriptName, envOverrides, { maxTurns = limits.turns, runnerArgs = [] } = {}) {
   const judge = name === "judge";
   const deadline = Date.now() + limits.minutes * 60000;
-  const budget = judge ? Number.parseInt(judgeMaxTurns || "25", 10) : limits.turns;
+  const budget = judge ? Number.parseInt(judgeMaxTurns || "25", 10) : maxTurns;
   let turns = 0;
   let canRetryApproval = false;
   const run = { requestedModel: envOverrides.PI_ACTION_MODEL, status: "failed", result: "", verdict: "", error: "" };
@@ -207,6 +211,7 @@ async function runDecision(name, transcriptName, envOverrides) {
     const res = await runSlot({
       name: name + suffix,
       transcriptName: transcriptName + suffix,
+      runnerArgs,
       envOverrides: {
         ...envOverrides,
         PI_ACTION_PROMPT_FILE: "",
@@ -256,6 +261,20 @@ const saved = replay ? JSON.parse(readFileSync(archive, "utf8")) : null;
 if (replay) rmSync(archive);
 if (replay && (!Array.isArray(saved) || saved.length !== modelSlots.length)) fail(TITLE, "Candidate count mismatch");
 process.stdout.write(replay ? "Replaying saved reviewers.\n" : "Starting parallel reviewers: " + slotDesc.join("; ") + "\n");
+// By index: what each reader looks at first.
+const readerPrompt = (index, dir) => {
+  const focus = index % 2 === 0
+    ? "Trace changed behavior through callers. Compare the original and new outcomes on ordinary inputs, failures and interruptions."
+    : "Trace state transitions across callers. For shared or deferred work, enumerate who can set, consume or clear it. Check what happens when unrelated operations interleave, including across awaits.";
+  return (
+    `Review pull request #${prNumber} in ${repo} following the pr-review skill in ${history.scope} scope, and end with your ` +
+    `verdict message. The prefetched context directory is ${dir}. Review mode: ${mode}.\n` +
+    `Discovery pass: ${focus} Look for a concrete counterexample before concluding the change is safe. ` +
+    "Do not discard a demonstrated regression merely because it needs an uncommon but supported sequence. Apply the publication threshold after tracing it." +
+    readerNote(programs)
+  );
+};
+const transcriptOf = (slug, model) => `${slug}-${stripProviderPrefix(model).replace(/[^a-zA-Z0-9._-]/g, "_")}`;
 const reviewerPromises = modelSlots.map(async ({ model, fallbacks }, index) => {
   const label = slotLabel(index);
   if (replay) {
@@ -268,17 +287,8 @@ const reviewerPromises = modelSlots.map(async ({ model, fallbacks }, index) => {
   const slotDir = path.join(workDir, "runs", slug);
   mkdirSync(slotDir, { recursive: true, mode: 0o700 });
   const slotContextDir = prepareSlotContext(slotDir, index);
-  const focus = index % 2 === 0
-    ? "Trace changed behavior through callers. Compare the original and new outcomes on ordinary inputs, failures and interruptions."
-    : "Trace state transitions across callers. For shared or deferred work, enumerate who can set, consume or clear it. Check what happens when unrelated operations interleave, including across awaits.";
-  const prompt =
-    `Review pull request #${prNumber} in ${repo} following the pr-review skill in ${history.scope} scope, and end with your ` +
-    `verdict message. The prefetched context directory is ${slotContextDir}. Review mode: ${mode}.\n` +
-    `Discovery pass: ${focus} Look for a concrete counterexample before concluding the change is safe. ` +
-    "Do not discard a demonstrated regression merely because it needs an uncommon but supported sequence. Apply the publication threshold after tracing it.";
-  const transcript = `${slug}-${stripProviderPrefix(model).replace(/[^a-zA-Z0-9._-]/g, "_")}`;
-  const run = await runDecision(slug, transcript, {
-    PI_ACTION_PROMPT: prompt + readerNote(programs),
+  const run = await runDecision(slug, transcriptOf(slug, model), {
+    PI_ACTION_PROMPT: readerPrompt(index, slotContextDir),
     PI_ACTION_SKILL: reviewerSkill,
     PI_ACTION_MODEL: model,
     PI_ACTION_FALLBACK_MODELS: fallbacks.join("\n"),
@@ -287,9 +297,37 @@ const reviewerPromises = modelSlots.map(async ({ model, fallbacks }, index) => {
   return { ...run, slot: label };
 });
 
-const reviewerRuns = await Promise.all(reviewerPromises);
+const checklistOn = !replay && env("PI_FUSION_CHECKLIST") === "true";
+async function runChecklist() {
+  const slot = slotLabel(modelSlots.length);
+  const [{ model, fallbacks }] = parseModelSlots(CHECKLIST.models);
+  const slug = `reviewer-${slot.toLowerCase()}`;
+  const notesDir = path.join(workDir, "runs", slug, "notes");
+  try {
+    mkdirSync(notesDir, { recursive: true, mode: 0o700 });
+    const run = await runDecision(slug, transcriptOf(`${slug}-checklist`, model), {
+      PI_ACTION_PROMPT: readerPrompt(0, contextDir) + checklistTask(limits.minutes),
+      PI_ACTION_SKILL: reviewerSkill,
+      PI_ACTION_MODEL: model,
+      PI_ACTION_FALLBACK_MODELS: fallbacks.join("\n"),
+      PI_ACTION_THINKING: CHECKLIST.thinking,
+      PI_ACTION_TOOLS: CHECKLIST.tools,
+    }, { maxTurns: CHECKLIST.turns, runnerArgs: ["--notes", path.join(notesDir, "tried.md")] });
+    // Its text came from a model that read the pull request, so nobody gets to read it later. The transcript has it.
+    rmSync(notesDir, { recursive: true, force: true });
+    return { ...run, slot };
+  } catch (error) {
+    return { slot, requestedModel: model, modelUsed: model, status: "failed", turns: "0", error: error.message };
+  }
+}
 
-for (const run of reviewerRuns) {
+const [checklistRun, ...reviewerRuns] = await Promise.all([
+  checklistOn && history.first_review === true ? runChecklist() : null,
+  ...reviewerPromises,
+]);
+const allRuns = checklistRun ? [...reviewerRuns, checklistRun] : reviewerRuns;
+
+for (const run of allRuns) {
   if (run.status === "rate-limited") {
     warn(TITLE, `Reviewer ${run.slot} (${run.requestedModel}) hit gateway quota cooldown and was skipped.`);
   } else if (run.status === "failed") {
@@ -302,7 +340,7 @@ for (const run of reviewerRuns) {
 }
 
 setOutput("reviewer-verdicts", reviewerRuns.map(r => r.verdict || r.status).join(","));
-const decision = decideFusionOutcome(reviewerRuns);
+const decision = decideWithChecklist(reviewerRuns, checklistRun);
 if (process.argv[2] === "--save-candidates" && !["fail", "rate-limited"].includes(decision.action)) {
   const inputs = reviewerRuns.map(({ status, modelUsed, result }) => ({ status, modelUsed, result }));
   // Do not leave model identities next to the anonymized candidates during synthesis.
@@ -313,17 +351,19 @@ function writeFusionSummary(judgeInfo) {
   summary("### Pi fusion review\n");
   summary("| Slot | Model | Outcome | Turns |");
   summary("|---|---|---|---|");
-  for (const run of reviewerRuns) {
+  for (const run of allRuns) {
     const outcome =
       run.status === "ok"
         ? run.verdict
         : `${run.status}${run.error ? ` (${run.error.slice(0, 120)})` : ""}`;
-    summary(`| Reviewer ${run.slot} | \`${stripProviderPrefix(run.modelUsed)}\` | ${outcome} | ${run.turns} |`);
+    summary(`| Reviewer ${run.slot}${run === checklistRun ? " (checklist)" : ""} | \`${stripProviderPrefix(run.modelUsed)}\` | ${outcome} | ${run.turns} |`);
   }
   if (judgeInfo) {
     summary(`| Synthesizer | \`${stripProviderPrefix(judgeInfo.model)}\` | ${judgeInfo.outcome} | ${judgeInfo.turns} |`);
   }
   summary("");
+  if (checklistRun && checklistRun.status !== "ok") summary("The checklist reader gave no usable answer. The review went on without it.\n");
+  if (checklistOn && !checklistRun) summary("The checklist reader did not run: it reads only for the first review of a pull request.\n");
 }
 
 // ---------------------------------------------------------------------------
@@ -348,29 +388,17 @@ if (decision.action === "fail") {
   fail(TITLE, `Review failed: ${decision.reason}`);
 }
 
-if (decision.action === "passthrough") {
-  const winner = decision.run;
-  writeFusionSummary({ model: "skipped", outcome: "single surviving reviewer", turns: "0" });
-  setOutput("result", winner.result);
-  setOutput("model-used", stripProviderPrefix(winner.modelUsed));
-  setOutput("models-used", stripProviderPrefix(winner.modelUsed));
+/** Post what the readers say without a verifier: one that is left, or all approve. */
+function finishUnverified({ run, runs = [run] }, verifier) {
+  const models = runs.map((r) => r.modelUsed);
+  writeFusionSummary(verifier ?? { model: "skipped", outcome: run ? "single surviving reviewer" : "unanimous clean approval", turns: "0" });
+  setOutput("result", runs[0].result);
+  setOutput("model-used", formatModelLabel(models));
+  setOutput("models-used", models.map(stripProviderPrefix).join(","));
   setOutput("rate-limited", "false");
   process.exit(0);
 }
-
-if (decision.action === "short-circuit-approve") {
-  const label = formatModelLabel(decision.runs.map((r) => r.modelUsed));
-  writeFusionSummary({
-    model: "skipped",
-    outcome: "unanimous clean approval",
-    turns: "0",
-  });
-  setOutput("result", decision.runs[0].result);
-  setOutput("model-used", label);
-  setOutput("models-used", decision.runs.map((r) => stripProviderPrefix(r.modelUsed)).join(","));
-  setOutput("rate-limited", "false");
-  process.exit(0);
-}
+if (decision.action !== "synthesize") finishUnverified(decision);
 
 // Synthesize 2+ surviving reviewers via anonymized skeptical verifier pass.
 const surviving = decision.runs;
@@ -406,6 +434,11 @@ const judgeRes = await runDecision("judge", "judge", {
 });
 
 if (judgeRes.status !== "ok") {
+  if (decision.alone.action !== "synthesize") {
+    warn(TITLE, `The verifier could not check what the checklist reader found (${judgeRes.error}). The review is that of the other reviewers.`);
+    summary("The verifier could not check what the checklist reader found. The review is that of the other reviewers.\n");
+    finishUnverified(decision.alone, { model: judgeRes.modelUsed, outcome: judgeRes.status, turns: judgeRes.turns });
+  }
   writeFusionSummary({ model: judgeRes.modelUsed, outcome: judgeRes.status, turns: judgeRes.turns });
   if (judgeRes.status === "rate-limited") {
     setOutput("rate-limited", "true");
