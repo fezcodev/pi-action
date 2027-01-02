@@ -306,7 +306,10 @@ runs:
           gh api --paginate "repos/${PI_REPO}/pulls/${PI_PR}/files?per_page=100" \
             --jq '.[] | {filename, status, additions, deletions, previous_filename, patch}' \
             | jq -s . > "$work/in/files.json"
-          if ! gh api "repos/${PI_REPO}/pulls/${PI_PR}" -H 'Accept: application/vnd.github.diff' > "$work/in/diff.patch" 2>/dev/null; then
+          # GitHub refuses a pull request's diff over 20,000 lines, but not the same one between two commits. gh refuses escape codes.
+          if ! gh api "repos/${PI_REPO}/pulls/${PI_PR}" -H 'Accept: application/vnd.github.diff' > "$work/in/diff.patch" 2>/dev/null \
+            && ! gh api "repos/${PI_REPO}/compare/$(jq -r .base_sha "$work/in/pr.json")...${sha}" -H 'Accept: application/vnd.github.diff' \
+              --allow-escape-sequences > "$work/in/diff.patch" 2>/dev/null; then
             partial=true
             echo "::warning title=pi-pr-review-fusion::Full diff unavailable; using per-file patches (very large files may be missing)."
             jq -r '.[] | "--- \(.previous_filename // .filename)\n+++ \(.filename)\n\(.patch // "(no textual patch: binary or too large)")\n"' \

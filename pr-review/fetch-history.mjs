@@ -12,7 +12,7 @@ import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
-import { checkpoint, isForAction, partialMarker, prepareHistory, priorFindings, scope } from "./lifecycle.mjs";
+import { checkpoint, isForAction, prepareHistory, priorFindings, scope } from "./lifecycle.mjs";
 import { completedChecks } from "./evidence.mjs";
 import { api, env, fail, summary, warn } from "../lib/common.mjs";
 import { HISTORY_FILE, SINCE_LAST_REVIEW_FILE, parseRoundCap, reviewHistory } from "./review.mjs";
@@ -62,8 +62,7 @@ if (process.env.PI_FETCH_CHECKS === "true") {
   }
   writeFileSync(path.join(contextDir, "pr.json"), JSON.stringify(pr));
 }
-const ours = reviews.filter((r) => !r.body?.includes(partialMarker));
-const history = reviewHistory(ours, headSha, roundCap, bot);
+const history = reviewHistory(reviews, headSha, roundCap, bot);
 const previous = checkpoint(reviews, bot);
 const comments = existsSync(path.join(contextDir, "issue-comments.json")) ? readJson("issue-comments.json") : [];
 const permissions = new Map();
@@ -110,7 +109,10 @@ if (history.last_reviewed_sha && headSha) {
   const status = ghApi(route, ["--jq", ".status"]);
   const compareStatus = status.status === 0 ? status.stdout.trim() : "";
   if (compareStatus === "ahead") {
-    const diff = ghApi(route, ["-H", "Accept: application/vnd.github.diff"]);
+    const asDiff = ["-H", "Accept: application/vnd.github.diff"];
+    let diff = ghApi(route, asDiff);
+    // gh refuses terminal escape codes unless told, and an older gh does not know the flag.
+    if (diff.status !== 0) diff = ghApi(route, [...asDiff, "--allow-escape-sequences"]);
     if (diff.status === 0) {
       writeFileSync(patchPath, diff.stdout, "utf8");
       history.since_last_review = SINCE_LAST_REVIEW_FILE;

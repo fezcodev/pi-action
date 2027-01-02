@@ -195,14 +195,17 @@ test("unchanged blockers refresh in place; one escalation; a new head needs new 
   assert.equal(plan(history(approved), result(), { pr: pushed }).reuse, false);
 });
 
-test("partial reviews and other identities never become checkpoints; changed target forces full scope", () => {
+test("a partial review keeps the state but covers nothing; other identities never become checkpoints; changed target forces full scope", () => {
   const partial = plan(initial, result(), { partial: true });
   assert.equal(partial.event, "COMMENT");
-  assert.equal(checkpoint([{ ...review, body: partial.body }], bot), null);
+  const state = checkpoint([{ ...review, body: partial.body }], bot);
+  assert.equal(history(state, [], { ...pr, head_sha: "d".repeat(40) }).last_reviewed_sha, null);
+  const old = partial.body.replace(/<!-- pi-review-v1:.*/, "");
+  assert.equal(checkpoint([{ ...review, body: old }], bot), null);
   const interrupted = checkpoint(
     [
       { ...review, body: first.body },
-      { ...review, id: 8, body: partial.body },
+      { ...review, id: 8, body: old },
     ],
     bot
   );

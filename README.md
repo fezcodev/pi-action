@@ -81,8 +81,11 @@ in a reusable workflow in a repository of your own and keep your defaults there.
   link and hidden checkpoint in place. If GitHub still denies formal approval for the same
   head, Pi reuses its fallback comment. The `event` output is empty on reuse. Changed
   findings and approvals on new commits get fresh reviews. Superseded reviews by the same bot
-  are minimized as outdated on a best-effort basis, not deleted. Partial reviews cannot approve,
-  hide prior findings or establish coverage. Comment mode leaves active formal blocks alone.
+  are minimized as outdated on a best-effort basis, not deleted. Partial reviews cannot approve
+  or hide prior findings, and the next review reads the whole diff again. Comment mode leaves active formal blocks alone.
+- **Very large pull requests.** GitHub gives no diff of a pull request over 20,000 lines. The action then asks for
+  the same diff between the two commits, so the review is complete. Only if GitHub refuses that too is the
+  review partial, made from the patches of the single files.
 - **Scope.** Both actions use [the same review contract](pr-review/contract.md). After a full pass,
   read the delta and check each outstanding finding. After `round-cap` (default 3), focus on
   verification and suggest a different approach once for persistent blockers. Fall back to a full
@@ -137,8 +140,8 @@ Left finding 2 as it is: it only happens if two reviews start in the same second
 ```
 
 The next review counts that finding as settled. It neither raises it again nor answers the comment, unless
-a later change makes a different failure of it, which gets a new number. The comment needs a reason, and an account
-with write access: a personal token acts as its owner, so an agent says that it wrote it. Pi does not judge the
+a later change makes a different failure of it, which gets a new number. The comment needs a reason, a number
+that a review gave before the comment was written or last edited, and an account with write access: a personal token acts as its owner, so an agent says that it wrote it. Pi does not judge the
 reason. `@pi dismiss 2 <reason>` does the same, also for `1, 3` or `all` of the last review.
 
 A comment starts no review by itself, so the block on GitHub stands until the next one. Dismissing the

@@ -56,7 +56,13 @@ if (args[1] === 'graphql') {
   if (process.env.FAIL_PAGE) process.exit(1);
   send({...check,name:'Build'});
 } else if (args.includes('--paginate')) data.forEach(send);
-else if (args[1].includes('/compare/')) console.log(args.includes('--jq') ? 'ahead' : 'delta');
+else if (args.some((a) => a.includes('github.diff'))) {
+  const refused = process.env.REFUSE || '';
+  const isCompare = args[1].includes('/compare/');
+  if (refused.includes(isCompare ? 'compare' : 'pulls')) process.exit(1);
+  if (refused.includes('escapes') && !args.includes('--allow-escape-sequences')) process.exit(1);
+  console.log(isCompare ? 'delta ' + args[1].split('/').at(-1) : 'whole diff');
+} else if (args[1].includes('/compare/')) console.log('ahead');
 else if (args[2] === 'GET' && args[3].endsWith('permission')) send({permission:'write'});
 else if (args[2] === 'GET') send({state:'open',head:{sha:pr.head_sha},base:{ref:pr.base,sha:'f'.repeat(40)}});
 else {
@@ -166,6 +172,65 @@ test("prefetch → apply: same finding updates existing checkpoint, authorized d
   assert.equal(end[1].state, "APPROVED");
   assert.equal(read("review-history.json").dismissed.length, 1);
   assert.equal(readFileSync(path.join(dir, "collapsed"), "utf8"), "yes");
+});
+
+test("a refused diff comes from the compare endpoint, also with escape codes; only without that is the review partial", (t) => {
+  const { dir, run, read } = github(t);
+  for (const action of ["pr-review", "pr-review-fusion"]) {
+    const step = readFileSync(path.join(import.meta.dirname, "..", action, "action.yml"), "utf8");
+    const [block] = /^ +if ! gh api "repos\/\$\{PI_REPO\}\/pulls[^]*?^ {10}fi$/m.exec(step);
+    const fetch = (extra) => {
+      mkdirSync(path.join(dir, "in"), { recursive: true });
+      writeFileSync(path.join(dir, "in/pr.json"), '{"base_sha":"base"}');
+      writeFileSync(path.join(dir, "in/files.json"), '[{"filename":"x.js","patch":"one file"}]');
+      writeFileSync(path.join(dir, "pr.json"), "{}");
+      const script = `set -euo pipefail; partial=false; work=.; sha=head\n${block}\necho "partial=$partial"`;
+      const env = { PATH: dir + path.delimiter + process.env.PATH, PI_REPO: "org/repo", PI_PR: "10", ...extra };
+      const log = execFileSync("bash", ["-c", script], { cwd: dir, env, encoding: "utf8" });
+      return [/partial=(\w+)/.exec(log)[1], readFileSync(path.join(dir, "in/diff.patch"), "utf8")];
+    };
+    assert.deepEqual(fetch({}), ["false", "whole diff\n"]);
+    assert.deepEqual(fetch({ REFUSE: "pulls" }), ["false", "delta base...head\n"]);
+    assert.deepEqual(fetch({ REFUSE: "pulls escapes" }), ["false", "delta base...head\n"]);
+    const [partial, patches] = fetch({ REFUSE: "pulls compare" });
+    assert.equal(partial, "true");
+    assert.match(patches, /one file/);
+  }
+
+  const [a, b] = ["a".repeat(40), "c".repeat(40)];
+  run(a, answer([bug]));
+  run(b, answer([{ ...bug, id: 1 }]), [], { REFUSE: "escapes" });
+  assert.equal(read("review-history.json").scope, "incremental");
+  assert.equal(readFileSync(path.join(dir, "since-last-review.patch"), "utf8"), `delta ${a}...${b}\n`);
+});
+
+test("partial reviews keep round, numbers and what was left, and never approve", (t) => {
+  const { run, read } = github(t);
+  const partial = { PI_PARTIAL_DIFF: "true" };
+  const left = { author: "h", author_type: "User", id: 1, body: "Left finding 1 as it is: rare.", created_at: "2026-01-01T02:00:00Z" };
+  run("a".repeat(40), answer([bug, { ...bug, key: "other" }]), [], partial);
+  const second = run("c".repeat(40), answer([], [2]), [left], partial);
+  assert.deepEqual(second.map((r) => r.state), ["CHANGES_REQUESTED", "COMMENTED"]);
+  const { round, scope, dismissed } = read("review-history.json");
+  assert.deepEqual([round, scope, dismissed.map((f) => f.key)], [2, "full", ["count"]]);
+  assert.throws(() => run("d".repeat(40), answer([bug]), [left]), (e) => /dismissed finding key/.test(e.stdout));
+  const complete = run("d".repeat(40), answer([]), [left]);
+  assert.deepEqual([complete.at(-1).state, read("review-history.json").round], ["APPROVED", 3]);
+
+  // Partial reviews of older versions have no state, but they were rounds.
+  const old = github(t);
+  const db = old.run("a".repeat(40), answer([bug]), [], partial);
+  db[0].body = db[0].body.replace(/<!-- pi-review-v1:.*/, "");
+  writeFileSync(path.join(old.dir, "db.json"), JSON.stringify(db));
+  // So a comment on one of them means another finding 1 than the first review with state, and settles nothing there.
+  const before = { ...left, created_at: "2026-01-01T00:30:00Z", updated_at: "2026-01-01T00:30:00Z" };
+  old.run("c".repeat(40), answer([bug]), [before]);
+  assert.equal(old.read("review-history.json").round, 2);
+  old.run("d".repeat(40), answer([{ ...bug, id: 1 }, { ...bug, key: "other" }]), [before]);
+  assert.deepEqual(old.read("review-history.json").open.map((f) => f.id), [1]);
+  // Written or edited after the number was given it counts, also when a later review came in between.
+  old.run("e".repeat(40), answer([], [2]), [{ ...before, updated_at: "2026-01-01T01:00:01Z" }]);
+  assert.deepEqual(old.read("review-history.json").dismissed.map((f) => f.id), [1]);
 });
 
 test("a rare case reaches the run summary only; a block warns, or fails the step when asked to", (t) => {
