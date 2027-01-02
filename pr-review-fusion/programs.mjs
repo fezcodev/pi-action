@@ -175,15 +175,15 @@ export function judgeNote(dir) {
 
 async function main() {
   const programs = parsePrograms(process.env.PI_PROGRAMS), hidden = parsePrograms(process.env.PI_PRIVATE_PROGRAMS);
-  const keys = parseKeys(process.env.PI_PRIVATE_PROGRAMS_KEYS), token = process.env.GH_TOKEN;
-  for (const name of ["PI_PRIVATE_PROGRAMS_KEYS", "GH_TOKEN"]) delete process.env[name];
+  const keys = parseKeys(process.env.PI_PRIVATE_PROGRAMS_KEYS), { GH_TOKEN: token, PI_RUN_TOKEN: runToken } = process.env;
+  for (const name of ["PI_PRIVATE_PROGRAMS_KEYS", "GH_TOKEN", "PI_RUN_TOKEN"]) delete process.env[name];
   const temp = process.env.RUNNER_TEMP, out = path.join(temp, "pi-pr-review-programs"), work = mkdtempSync(path.join(temp, "programs-"));
   summary("### Programs beside this repository\n");
   try {
     if (hidden.length || keys.size) {
       // The run's log and transcripts belong to the repository of the workflow, the review to the reviewed one.
       const repos = [...new Set([env("PI_REPO"), env("GITHUB_REPOSITORY")])];
-      const visibility = async (repo) => (await run("gh", ["api", `repos/${repo}`, "--jq", ".visibility"], { env: { PATH: process.env.PATH, HOME: work, GH_TOKEN: token } })).trim();
+      const visibility = async (repo) => (await run("gh", ["api", `repos/${repo}`, "--jq", ".visibility"], { env: { PATH: process.env.PATH, HOME: work, GH_TOKEN: repo === env("GITHUB_REPOSITORY") ? runToken : token } })).trim();
       if (await allPrivate(repos, visibility)) programs.push(...hidden.map((program) => ({ ...program, private: true })));
       else {
         const refusal = `GitHub does not say that ${repos.join(" and ")} is private, so this review gets no private copies.`;

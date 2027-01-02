@@ -376,6 +376,7 @@ runs:
       shell: bash
       env:
         GH_TOKEN: ${{ steps.read-token.outputs.token || inputs.github-token }}
+        PI_RUN_TOKEN: ${{ github.token }}
         PI_REPO: ${{ inputs.repository }}
         PI_PROGRAMS: ${{ inputs.programs }}
         PI_PRIVATE_PROGRAMS: ${{ inputs.private-programs }}
