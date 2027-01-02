@@ -6,13 +6,17 @@ import { REVIEW_MARKER, addedLines, parseResult, planReview, productLines } from
 const marker = /<!-- pi-review-v1:([A-Za-z0-9+/=]+) -->\s*$/;
 export const partialMarker = "<!-- pi-review-partial -->";
 
+function stateOf(review) {
+  const match = review?.body.match(marker);
+  return match && JSON.parse(Buffer.from(match[1], "base64").toString());
+}
+
 export function checkpoint(reviews, bot) {
   const ours = reviews.filter((r) => bot && r.author === bot && r.body?.includes(REVIEW_MARKER));
   // Partial reviews of older versions carry no state.
   const latest = ours.findLast((r) => !r.body.includes(partialMarker) || marker.test(r.body));
-  const match = latest?.body.match(marker);
-  if (!match) return null;
-  const state = JSON.parse(Buffer.from(match[1], "base64").toString());
+  const state = stateOf(latest);
+  if (!state) return null;
   if (
     !Array.isArray(state.open) ||
     !Array.isArray(state.dismissed) ||
@@ -20,8 +24,12 @@ export function checkpoint(reviews, bot) {
     !/^[a-f0-9]{40}$/.test(state.head)
   )
     throw Error("Invalid Pi review checkpoint");
+  // When each number first stood in a review. Partial reviews of older versions used numbers that came again.
+  const given = {};
+  for (const r of ours) for (const f of stateOf(r)?.open ?? []) given[f.id] ??= r.submitted_at;
   return {
     ...state,
+    given,
     afterPartial: ours.at(-1).body.includes(partialMarker),
     review: latest.id,
     event: latest.state,
@@ -48,10 +56,11 @@ export function priorFindings(previous, comments, canSettle) {
     dismissed.push(...open.map((f) => ({ ...f, by: "GitHub review dismissal" })));
     open = [];
   }
-  for (const { id, author, author_type: type, created_at: at, body } of comments) {
+  for (const { id, author, author_type: type, created_at: at, updated_at: written = at, body } of comments) {
     const ids = type === "User" ? settledBy(body) : [];
-    // No review gives a number twice, so it counts whenever it was written. "all" is what stood in the last review.
-    const isMeant = (f) => (ids === "all" ? Date.parse(at) > Date.parse(previous.submitted) : ids.includes(f.id));
+    // Nobody knows a number before a review gives it. "all" is what stood in the last review.
+    const isOlder = (f) => Date.parse(written) < Date.parse(previous.given?.[f.id]);
+    const isMeant = (f) => (ids === "all" ? Date.parse(at) > Date.parse(previous.submitted) : ids.includes(f.id) && !isOlder(f));
     const settled = open.filter(isMeant);
     if (!settled.length || !canSettle(author)) continue;
     dismissed.push(...settled.map((f) => ({ ...f, by: author, comment: id })));

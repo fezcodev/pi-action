@@ -222,8 +222,15 @@ test("partial reviews keep round, numbers and what was left, and never approve",
   const db = old.run("a".repeat(40), answer([bug]), [], partial);
   db[0].body = db[0].body.replace(/<!-- pi-review-v1:.*/, "");
   writeFileSync(path.join(old.dir, "db.json"), JSON.stringify(db));
-  old.run("d".repeat(40), answer([bug]));
+  // So a comment on one of them means another finding 1 than the first review with state, and settles nothing there.
+  const before = { ...left, created_at: "2026-01-01T00:30:00Z", updated_at: "2026-01-01T00:30:00Z" };
+  old.run("c".repeat(40), answer([bug]), [before]);
   assert.equal(old.read("review-history.json").round, 2);
+  old.run("d".repeat(40), answer([{ ...bug, id: 1 }, { ...bug, key: "other" }]), [before]);
+  assert.deepEqual(old.read("review-history.json").open.map((f) => f.id), [1]);
+  // Written or edited after the number was given it counts, also when a later review came in between.
+  old.run("e".repeat(40), answer([], [2]), [{ ...before, updated_at: "2026-01-01T01:00:01Z" }]);
+  assert.deepEqual(old.read("review-history.json").dismissed.map((f) => f.id), [1]);
 });
 
 test("a rare case reaches the run summary only; a block warns, or fails the step when asked to", (t) => {

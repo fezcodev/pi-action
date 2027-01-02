@@ -140,8 +140,8 @@ Left finding 2 as it is: it only happens if two reviews start in the same second
 ```
 
 The next review counts that finding as settled. It neither raises it again nor answers the comment, unless
-a later change makes a different failure of it, which gets a new number. The comment needs a reason, and an account
-with write access: a personal token acts as its owner, so an agent says that it wrote it. Pi does not judge the
+a later change makes a different failure of it, which gets a new number. The comment needs a reason, a number
+that a review gave before the comment was written or last edited, and an account with write access: a personal token acts as its owner, so an agent says that it wrote it. Pi does not judge the
 reason. `@pi dismiss 2 <reason>` does the same, also for `1, 3` or `all` of the last review.
 
 A comment starts no review by itself, so the block on GitHub stands until the next one. Dismissing the
