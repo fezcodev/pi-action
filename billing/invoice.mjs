@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 /** The sum of an invoice in cents. Every item has a unit price in cents and a quantity. */
 export function total(items) {
   let sum = 0;
-  for (const item of items) sum += item.price;
+  for (const item of items) sum += item.price * item.quantity;
   return sum;
 }
 
