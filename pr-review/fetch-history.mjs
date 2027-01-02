@@ -114,13 +114,15 @@ if (history.last_reviewed_sha && headSha) {
   const status = ghApi(route, ["--jq", ".status"]);
   const compareStatus = status.status === 0 ? status.stdout.trim() : "";
   if (compareStatus === "ahead") {
-    const diff = ghApi(route, ["-H", "Accept: application/vnd.github.diff"]);
-    const gitDiff = [path.join(import.meta.dirname, "git-diff.mjs"), repo, history.last_reviewed_sha, headSha, patchPath];
-    if (diff.status === 0) writeFileSync(patchPath, diff.stdout, "utf8");
-    if (diff.status === 0 || spawnSync(process.execPath, gitDiff, { stdio: "inherit" }).status === 0) {
+    const asDiff = ["-H", "Accept: application/vnd.github.diff"];
+    let diff = ghApi(route, asDiff);
+    // gh refuses terminal escape codes unless told, and an older gh does not know the flag.
+    if (diff.status !== 0) diff = ghApi(route, [...asDiff, "--allow-escape-sequences"]);
+    if (diff.status === 0) {
+      writeFileSync(patchPath, diff.stdout, "utf8");
       history.since_last_review = SINCE_LAST_REVIEW_FILE;
     } else {
-      history.since_last_review_unavailable = "neither GitHub nor git gave the diff since the last review";
+      history.since_last_review_unavailable = "GitHub did not return the diff since the last review";
     }
   } else {
     // A rebase or force-push leaves no clean incremental diff; reviewers fall back to the full diff.

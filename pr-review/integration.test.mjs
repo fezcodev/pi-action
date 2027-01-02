@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync, rmSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import { tmpdir } from "node:os";
 import { parseGithubOutput } from "../pr-review-fusion/fusion-lib.mjs";
@@ -56,10 +56,13 @@ if (args[1] === 'graphql') {
   if (process.env.FAIL_PAGE) process.exit(1);
   send({...check,name:'Build'});
 } else if (args.includes('--paginate')) data.forEach(send);
-else if (args[1].includes('/compare/')) {
-  if (!args.includes('--jq') && process.env.REFUSE_DIFF) process.exit(1);
-  console.log(args.at(-1).includes('merge_base') ? process.env.MERGE_BASE : args.includes('--jq') ? 'ahead' : 'delta');
-}
+else if (args.some((a) => a.includes('github.diff'))) {
+  const refused = process.env.REFUSE || '';
+  const isCompare = args[1].includes('/compare/');
+  if (refused.includes(isCompare ? 'compare' : 'pulls')) process.exit(1);
+  if (refused.includes('escapes') && !args.includes('--allow-escape-sequences')) process.exit(1);
+  console.log(isCompare ? 'delta ' + args[1].split('/').at(-1) : 'whole diff');
+} else if (args[1].includes('/compare/')) console.log('ahead');
 else if (args[2] === 'GET' && args[3].endsWith('permission')) send({permission:'write'});
 else if (args[2] === 'GET') send({state:'open',head:{sha:pr.head_sha},base:{ref:pr.base,sha:'f'.repeat(40)}});
 else {
@@ -171,54 +174,34 @@ test("prefetch → apply: same finding updates existing checkpoint, authorized d
   assert.equal(readFileSync(path.join(dir, "collapsed"), "utf8"), "yes");
 });
 
-test("a diff that GitHub refuses comes from git: as GitHub would give it, with nothing left behind", (t) => {
+test("a refused diff comes from the compare endpoint, also with escape codes; only without that is the review partial", (t) => {
   const { dir, run, read } = github(t);
-  const origin = path.join(dir, "org/repo");
-  mkdirSync(origin, { recursive: true });
-  const git = (...args) => execFileSync("git", ["-C", origin, ...args], { encoding: "utf8" });
-  const commit = () => {
-    git("add", "-A");
-    git("-c", "user.name=T", "-c", "user.email=t@example.org", "-c", "commit.gpgsign=false", "commit", "-qm", "c");
-    return git("rev-parse", "HEAD").trim();
-  };
-  git("init", "-q", "-b", "main");
-  const text = Array.from({ length: 30 }, (_, i) => `line ${i}\n`).join("");
-  writeFileSync(path.join(origin, "old.js"), text);
-  writeFileSync(path.join(origin, "logo"), Buffer.from([0, 1]));
-  const fork = commit();
-  git("checkout", "-qb", "pr");
-  rmSync(path.join(origin, "old.js"));
-  writeFileSync(path.join(origin, "new.js"), text + "\x1b[1m\n");
-  writeFileSync(path.join(origin, "logo"), Buffer.from([0, 2]));
-  const head = commit();
-  git("checkout", "-q", "main");
-  writeFileSync(path.join(origin, "only-on-main"), "x");
-  const base = commit();
+  for (const action of ["pr-review", "pr-review-fusion"]) {
+    const step = readFileSync(path.join(import.meta.dirname, "..", action, "action.yml"), "utf8");
+    const [block] = /^ +if ! gh api "repos\/\$\{PI_REPO\}\/pulls[^]*?^ {10}fi$/m.exec(step);
+    const fetch = (extra) => {
+      mkdirSync(path.join(dir, "in"), { recursive: true });
+      writeFileSync(path.join(dir, "in/pr.json"), '{"base_sha":"base"}');
+      writeFileSync(path.join(dir, "in/files.json"), '[{"filename":"x.js","patch":"one file"}]');
+      writeFileSync(path.join(dir, "pr.json"), "{}");
+      const script = `set -euo pipefail; partial=false; work=.; sha=head\n${block}\necho "partial=$partial"`;
+      const env = { PATH: dir + path.delimiter + process.env.PATH, PI_REPO: "org/repo", PI_PR: "10", ...extra };
+      const log = execFileSync("bash", ["-c", script], { cwd: dir, env, encoding: "utf8" });
+      return [/partial=(\w+)/.exec(log)[1], readFileSync(path.join(dir, "in/diff.patch"), "utf8")];
+    };
+    assert.deepEqual(fetch({}), ["false", "whole diff\n"]);
+    assert.deepEqual(fetch({ REFUSE: "pulls" }), ["false", "delta base...head\n"]);
+    assert.deepEqual(fetch({ REFUSE: "pulls escapes" }), ["false", "delta base...head\n"]);
+    const [partial, patches] = fetch({ REFUSE: "pulls compare" });
+    assert.equal(partial, "true");
+    assert.match(patches, /one file/);
+  }
 
-  const env = { PATH: dir + path.delimiter + process.env.PATH, RUNNER_TEMP: path.join(dir, "temp"), GITHUB_SERVER_URL: `file://${dir}` };
-  mkdirSync(env.RUNNER_TEMP);
-  const out = path.join(dir, "diff.patch");
-  const script = path.join(import.meta.dirname, "git-diff.mjs");
-  const make = (mergeBase) =>
-    execFileSync(process.execPath, [script, "org/repo", base, head, out], { cwd: dir, env: { ...env, MERGE_BASE: mergeBase }, stdio: "pipe" });
-  writeFileSync(path.join(dir, "pr.json"), "{}");
-  make(fork);
-  const patch = readFileSync(out, "utf8");
-  assert.match(patch, /^diff --git a\/logo b\/logo\n.*\nBinary files a\/logo and b\/logo differ$/m);
-  assert.match(patch, /^rename from old\.js\nrename to new\.js$/m);
-  assert.match(patch, /^\+\x1b\[1m$/m);
-  assert.doesNotMatch(patch, /only-on-main/);
-  assert.throws(() => make("e".repeat(40)), (e) => e.status === 1);
-  assert.deepEqual(readdirSync(env.RUNNER_TEMP), []);
-
-  const refused = { ...env, MERGE_BASE: fork, REFUSE_DIFF: "true" };
-  run(fork, answer([bug]));
-  run(head, answer([{ ...bug, id: 1 }]), [], refused);
+  const [a, b] = ["a".repeat(40), "c".repeat(40)];
+  run(a, answer([bug]));
+  run(b, answer([{ ...bug, id: 1 }]), [], { REFUSE: "escapes" });
   assert.equal(read("review-history.json").scope, "incremental");
-  assert.equal(readFileSync(path.join(dir, "since-last-review.patch"), "utf8"), patch);
-  run(base, answer([{ ...bug, id: 1 }]), [], { ...refused, MERGE_BASE: "e".repeat(40) });
-  assert.equal(read("review-history.json").scope, "full");
-  assert.match(read("review-history.json").since_last_review_unavailable, /neither GitHub nor git/);
+  assert.equal(readFileSync(path.join(dir, "since-last-review.patch"), "utf8"), `delta ${a}...${b}\n`);
 });
 
 test("partial reviews keep round, numbers and what was left, and never approve", (t) => {
