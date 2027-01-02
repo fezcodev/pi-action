@@ -39,6 +39,8 @@ jobs:
           # Defaults: parallel Reviewer A (cpa/claude-opus-5-6 | cpa/gpt-6.3-astra) at thinking high
           # and Reviewer B (cpa/gpt-6.3-astra | cpa/claude-opus-5-6) at thinking medium,
           # synthesized by cpa/claude-opus-5-6 (falling back to cpa/gpt-6.3-astra).
+          # The first review of a pull request also has the checklist reader (cpa/claude-opus-5-6).
+          # checklist-reader: false   # leave it out, about $0.90 less for that review
           # models: |
           #   cpa/claude-opus-5-6 | cpa/gpt-6.3-astra
           #   cpa/gpt-6.3-astra | cpa/claude-opus-5-6

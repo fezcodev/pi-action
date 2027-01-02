@@ -59,6 +59,14 @@ export function reviewHistory(reviews, headSha, roundCap = DEFAULT_ROUND_CAP, au
 }
 
 /**
+ * Whether no Pi review stands on the pull request yet, in whatever state and by whatever version. A run that posted nothing was
+ * none. A review by another bot of ours counts too, and without a known author nobody can tell.
+ */
+export function isFirstReview(reviews, author) {
+  return Boolean(author) && !reviews.some((r) => (r.author === author || r.author_type === "Bot") && r.body?.includes(REVIEW_MARKER));
+}
+
+/**
  * Validate and normalize a repository-relative guidance file path.
  * Empty/whitespace returns ""; invalid paths throw so callers fail before calling the API.
  */

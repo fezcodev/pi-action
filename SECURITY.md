@@ -26,6 +26,9 @@ Older tags are not patched.
   model can re-encode a value it has seen.
 - `pr-review` gives the agent read-only tools and no write token. A separate step mints or uses the
   posting token after the agent exits.
+- The checklist reader of `pr-review-fusion` has one more tool, `write_notes`. It replaces the text of one file, at most 20 KB, in
+  the run's temporary folder. The action sets the path; the model cannot choose it, and the tool follows no link. So text in a pull request
+  that steers this reader can change these notes, and what the reader reports, which the verifier checks like any other claim. No step runs or reads the file, and it is deleted when the reader ends.
 - `private-programs` gives a review copies of other private repositories. The action refuses them unless GitHub says that the
   reviewed repository is private. The keys reach only the step that fetches the copies. Never store such a key in a public repository.
 - Pin a full tag or commit SHA in workflows where a change to this action must not reach your CI

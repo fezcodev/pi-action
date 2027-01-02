@@ -5,6 +5,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmSy
 import path from "node:path";
 import { tmpdir } from "node:os";
 import { parseGithubOutput } from "../pr-review-fusion/fusion-lib.mjs";
+import { isFirstReview } from "./review.mjs";
 
 const answer = (findings, fixed = []) =>
   `VERDICT: ${findings.length ? "request-changes" : "approve"}\n${JSON.stringify({
@@ -227,6 +228,40 @@ test("a refused diff comes from the compare endpoint, also with escape codes; on
   assert.equal(readFileSync(path.join(dir, "since-last-review.patch"), "utf8"), `delta ${a}...${b}\n`);
 });
 
+test("only a pull request without any review of ours gets a first review", (t) => {
+  const first = (setup) => {
+    const gh = github(t);
+    const look = (head) => {
+      // fetch-history decides before anything is posted, so the answer that is refused here does not matter.
+      rmSync(path.join(gh.dir, "review-history.json"), { force: true });
+      assert.throws(() => gh.run(head, "no verdict"), (e) => /Unusable review/.test(e.stdout));
+      return gh.read("review-history.json").first_review;
+    };
+    return setup ? setup({ ...gh, look }) : look("a".repeat(40));
+  };
+  const [a, b] = ["a".repeat(40), "c".repeat(40)];
+  assert.equal(first(), true);
+  // A run that failed, was cancelled or skipped a draft posted nothing: the next one is still the first.
+  assert.equal(first(({ look }) => (look(a), look(b))), true);
+  // Run again on the same commit, which is also a draft that is marked ready; then a push.
+  assert.equal(first(({ run, look }) => (run(a, answer([bug])), look(a))), false);
+  assert.equal(first(({ run, look }) => (run(a, answer([])), look(b))), false);
+  assert.equal(first(({ run, look }) => (run(a, answer([bug]), [], { PI_PARTIAL_DIFF: "true" }), look(b))), false);
+  const later = (change) => first(({ dir, run, look }) => {
+    const db = run(a, answer([bug]));
+    Object.assign(db[0], change(db[0]));
+    writeFileSync(path.join(dir, "db.json"), JSON.stringify(db));
+    return look(a);
+  });
+  assert.equal(later(() => ({ state: "DISMISSED" })), false);
+  // A pull request that a version without checkpoints reviewed, and one that another bot of ours did.
+  assert.equal(later(({ body }) => ({ body: body.replace(/<!-- pi-review-v1:.*/, "") })), false);
+  assert.equal(later(() => ({ user: { type: "Bot", login: "other[bot]" } })), false);
+  // What a person writes does not count as one of ours.
+  assert.equal(later(() => ({ user: { type: "User", login: "h" } })), true);
+  assert.equal(isFirstReview([], ""), false);
+});
+
 test("partial reviews keep round, numbers and what was left, and never approve", (t) => {
   const { run, read } = github(t);
   const partial = { PI_PARTIAL_DIFF: "true" };
@@ -347,6 +382,7 @@ test("offline replay uses git objects, not uncommitted changes, and reports expe
     "pr-review/skill/SKILL.md",
     "pr-review-fusion/skill/SKILL.md",
     "pr-review-fusion/fusion.mjs",
+    "pr-review-fusion/checklist.mjs",
     "pr-review-fusion/fusion-lib.mjs",
     "pr-review-fusion/programs.mjs",
     "lib/common.mjs",

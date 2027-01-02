@@ -11,7 +11,8 @@ Blocking, in this repo:
 - **Credential exposure.** The gateway key or a GitHub token reaching the agent when it should not,
   appearing in logs or step summaries, or `runner.mjs` setting `ANTHROPIC_*`/`OPENAI_*` credentials.
   Agents in `issue-triage`, `issue-fix`, `pr-review` and `pr-review-fusion` must never hold a write token, and the
-  `pr-review` / `pr-review-fusion` agents' default tools must stay read-only (a write tool could rewrite the post step).
+  `pr-review` / `pr-review-fusion` agents' default tools must stay read-only (a write tool could rewrite the post step). The one exception is `write_notes` of the
+  checklist reader: one file at a path that the action sets, which no later step reads.
 - **Wiring drift.** A `PI_ACTION_*` variable the runner reads that some `action.yml` does not pass,
   or `pi-version` / `provider-extension-version` defaults that differ between actions.
 - **Apply-step limits.** Anything that lets agent output bypass the deterministic limits: draft-only

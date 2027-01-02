@@ -192,10 +192,28 @@ synthesizes their findings into a single review. Copy
   single-reviewer and consensus findings. If the judge exhausts quota, respect
   `on-rate-limit` rather than publishing one incomplete candidate.
 
+### The checklist reader
+
+The first review of a pull request has a third reader beside the two. It first writes down six to ten things that a user would
+try, then follows each one through the code. In a test on 45 old pull requests, reviews then blocked 90 ordinary bugs instead of
+81, without more needless blocks. It costs about $0.90 more for that review, at list price, and hardly any time.
+
+- **Settings:** `cpa/claude-opus-5-6` at medium thinking, falling back to `cpa/gpt-6.3-astra`, at most 120 turns. It gets the copies
+  of other programs too. `models`, `thinking`, `tools` and `max-turns` do not change it; `timeout-minutes` holds for it as well.
+- **Only the first review.** That is one on a pull request where no Pi review stands yet, of any kind: an approval, a dismissed or a
+  partial one, or one by an older version. So it does not run after a push, when a reviewed draft is marked ready, or when
+  the same commit is reviewed again. A run that posted nothing, because it failed, was cancelled, skipped a draft or ran dry, was no
+  review: the next one is still the first. A first review with an incomplete diff has the reader; the complete one after it does not.
+- **It can only add.** If it fails or runs out of quota, the review is that of the two others, and the run's summary says so. The same
+  holds if only its findings needed the verifier, and the verifier fails.
+- **Its notes.** Asked for in the answer, the list was never made, so it goes into a file. The reader has one tool for it that
+  replaces the text of this one file, at most 20 KB. It has no other way to write. The file is deleted when the reader ends; the transcript shows it.
+- **Switch it off** with `checklist-reader: false`.
+
 ### Programs beside the repository
 
 Some bugs rest on how another program behaves: the library you call, the server you talk to, your other repository. Name
-those programs, and both reviewers and the verifier get a read-only copy of each, with one more rule: when the change
+those programs, and all reviewers and the verifier get a read-only copy of each, with one more rule: when the change
 depends on such a program, open it and check. In a test on 42 old pull requests this found 27% more ordinary bugs without
 more needless blocks, for about $0.50 and 45 seconds more per review.
 

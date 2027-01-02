@@ -9,7 +9,8 @@ branding:
 # Parallel multi-model review on a single runner:
 # 1. Prefetches PR metadata, diff, reviews, conversation comments, and repo guidance once.
 # 2. Runs each model in `models` concurrently in isolated read-only sessions (with reordered
-#    diff file order for slots >= 1 to reduce shared attention bias).
+#    diff file order for slots >= 1 to reduce shared attention bias). In the first review of a pull
+#    request the checklist reader runs beside them (`checklist-reader`).
 # 3. Short-circuits with zero judge calls when all surviving reviewers approve cleanly or only
 #    one reviewer survives; otherwise runs an anonymized skeptical verifier pass (`judge-model`)
 #    to deduplicate consensus findings, verify single-reviewer claims against disk, drop false
@@ -115,6 +116,12 @@ inputs:
     default: |
       cpa/claude-opus-5-6 | cpa/gpt-6.3-astra
       cpa/gpt-6.3-astra | cpa/claude-opus-5-6
+  checklist-reader:
+    description: >-
+      `true` (default) adds a third reader to the first review of a pull request, and only there. It writes down what a
+      user would try and follows each through the code, for about $0.90 more at list price. `false` leaves it out.
+    required: false
+    default: 'true'
   judge-model:
     description: 'Gateway model for the skeptical synthesizer pass when 2+ reviewers produce findings.'
     required: false
@@ -143,7 +150,7 @@ inputs:
   tools:
     description: >-
       Agent tool allowlist for reviewers and synthesizer. The default is read-only: everything the
-      review needs is prefetched. Adding bash exposes the gateway key to commands the model runs,
+      review needs is prefetched. The checklist reader keeps read-only tools whatever stands here. Adding bash exposes the gateway key to commands the model runs,
       and bash or write lets prompt-injected PR text alter the post step that runs with the write
       token. Widen it only for trusted PRs.
     required: false
@@ -451,6 +458,7 @@ runs:
         PI_FUSION_PR: ${{ inputs.pr-number }}
         PI_FUSION_MODE: ${{ inputs.mode }}
         PI_FUSION_PROGRAMS: ${{ steps.programs.outputs.dir }}
+        PI_FUSION_CHECKLIST: ${{ inputs.checklist-reader }}
         GH_TOKEN: ''
         GITHUB_TOKEN: ''
       working-directory: ${{ inputs.working-directory }}

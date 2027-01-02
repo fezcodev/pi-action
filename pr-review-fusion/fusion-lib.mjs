@@ -205,3 +205,13 @@ export function decideFusionOutcome(runs) {
   }
   return { action: "synthesize", runs: ok };
 }
+
+/**
+ * The checklist reader only adds findings. Without a usable answer of it, and whenever the others cannot make a review, they decide
+ * as they would `alone`. That is also what stands if its findings are the only reason for a verifier, and the verifier fails.
+ */
+export function decideWithChecklist(runs, checklist) {
+  const alone = decideFusionOutcome(runs);
+  if (checklist?.status !== "ok" || ["fail", "rate-limited"].includes(alone.action)) return { ...alone, alone };
+  return { ...decideFusionOutcome([...runs, checklist]), alone };
+}
