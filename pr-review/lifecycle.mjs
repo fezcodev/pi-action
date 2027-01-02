@@ -8,7 +8,8 @@ export const partialMarker = "<!-- pi-review-partial -->";
 
 export function checkpoint(reviews, bot) {
   const ours = reviews.filter((r) => bot && r.author === bot && r.body?.includes(REVIEW_MARKER));
-  const latest = ours.findLast((r) => !r.body.includes(partialMarker));
+  // Partial reviews of older versions carry no state.
+  const latest = ours.findLast((r) => !r.body.includes(partialMarker) || marker.test(r.body));
   const match = latest?.body.match(marker);
   if (!match) return null;
   const state = JSON.parse(Buffer.from(match[1], "base64").toString());
@@ -21,7 +22,7 @@ export function checkpoint(reviews, bot) {
     throw Error("Invalid Pi review checkpoint");
   return {
     ...state,
-    afterPartial: latest !== ours.at(-1),
+    afterPartial: ours.at(-1).body.includes(partialMarker),
     review: latest.id,
     event: latest.state,
     submitted: latest.submitted_at,
@@ -49,7 +50,7 @@ export function priorFindings(previous, comments, canSettle) {
   }
   for (const { id, author, author_type: type, created_at: at, body } of comments) {
     const ids = type === "User" ? settledBy(body) : [];
-    // No complete review gives a number twice, so it counts whenever it was written. "all" is what stood in the last review.
+    // No review gives a number twice, so it counts whenever it was written. "all" is what stood in the last review.
     const isMeant = (f) => (ids === "all" ? Date.parse(at) > Date.parse(previous.submitted) : ids.includes(f.id));
     const settled = open.filter(isMeant);
     if (!settled.length || !canSettle(author)) continue;
@@ -68,8 +69,8 @@ export function prepareHistory(history, pr, previous, findings, bot) {
     history.round = previous.round + Number(previous.head !== headSha);
     history.earlier_rounds = history.round - 1;
     history.past_cap = history.round > roundCap;
-    history.last_reviewed_sha =
-      previous.base === pr.base && previous.baseSha === pr.base_sha && previous.head !== headSha ? previous.head : null;
+    const comparable = !previous.afterPartial && previous.base === pr.base && previous.baseSha === pr.base_sha;
+    history.last_reviewed_sha = comparable && previous.head !== headSha ? previous.head : null;
   } else if (bot) {
     // An older action's review has no coverage or target information.
     history.last_reviewed_sha = null;
@@ -260,9 +261,9 @@ export function publication({
     first,
     grown,
   };
-  const metadata = partial
-    ? partialMarker
-    : `<!-- pi-review-v1:${Buffer.from(JSON.stringify(state)).toString("base64")} -->`;
+  const metadata =
+    (partial ? partialMarker + "\n" : "") +
+    `<!-- pi-review-v1:${Buffer.from(JSON.stringify(state)).toString("base64")} -->`;
   let visible = partial ? "⚠️ Incomplete diff. This is not an approval." : "✅ No blocking issues.";
   if (open.length) {
     const items = open.map((f) => {

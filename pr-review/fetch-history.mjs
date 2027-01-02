@@ -12,7 +12,7 @@ import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
-import { checkpoint, isForAction, partialMarker, prepareHistory, priorFindings, scope } from "./lifecycle.mjs";
+import { checkpoint, isForAction, prepareHistory, priorFindings, scope, settledBy } from "./lifecycle.mjs";
 import { completedChecks } from "./evidence.mjs";
 import { api, env, fail, summary, warn } from "../lib/common.mjs";
 import { HISTORY_FILE, SINCE_LAST_REVIEW_FILE, parseRoundCap, reviewHistory } from "./review.mjs";
@@ -62,8 +62,7 @@ if (process.env.PI_FETCH_CHECKS === "true") {
   }
   writeFileSync(path.join(contextDir, "pr.json"), JSON.stringify(pr));
 }
-const ours = reviews.filter((r) => !r.body?.includes(partialMarker));
-const history = reviewHistory(ours, headSha, roundCap, bot);
+const history = reviewHistory(reviews, headSha, roundCap, bot);
 const previous = checkpoint(reviews, bot);
 const comments = existsSync(path.join(contextDir, "issue-comments.json")) ? readJson("issue-comments.json") : [];
 const permissions = new Map();
@@ -80,6 +79,11 @@ function canSettle(login) {
   return permissions.get(login);
 }
 prepareHistory(history, pr, previous, priorFindings(previous, comments, canSettle), bot);
+if (!previous) {
+  // Reviews without state may have drawn comments. Their numbers must not settle a new finding.
+  const left = comments.filter((c) => c.author_type === "User" && settledBy(c.body).length && canSettle(c.author));
+  history.next = 1 + Math.max(0, ...left.flatMap((c) => settledBy(c.body)).filter(Number.isSafeInteger));
+}
 if (bot) {
   const save = (name, data) => writeFileSync(path.join(contextDir, name), JSON.stringify(data));
   save(
@@ -111,11 +115,12 @@ if (history.last_reviewed_sha && headSha) {
   const compareStatus = status.status === 0 ? status.stdout.trim() : "";
   if (compareStatus === "ahead") {
     const diff = ghApi(route, ["-H", "Accept: application/vnd.github.diff"]);
-    if (diff.status === 0) {
-      writeFileSync(patchPath, diff.stdout, "utf8");
+    const gitDiff = [path.join(import.meta.dirname, "git-diff.mjs"), repo, history.last_reviewed_sha, headSha, patchPath];
+    if (diff.status === 0) writeFileSync(patchPath, diff.stdout, "utf8");
+    if (diff.status === 0 || spawnSync(process.execPath, gitDiff, { stdio: "inherit" }).status === 0) {
       history.since_last_review = SINCE_LAST_REVIEW_FILE;
     } else {
-      history.since_last_review_unavailable = "GitHub did not return the diff since the last review";
+      history.since_last_review_unavailable = "neither GitHub nor git gave the diff since the last review";
     }
   } else {
     // A rebase or force-push leaves no clean incremental diff; reviewers fall back to the full diff.

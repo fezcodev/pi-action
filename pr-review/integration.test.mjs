@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import { tmpdir } from "node:os";
 import { parseGithubOutput } from "../pr-review-fusion/fusion-lib.mjs";
@@ -56,7 +56,10 @@ if (args[1] === 'graphql') {
   if (process.env.FAIL_PAGE) process.exit(1);
   send({...check,name:'Build'});
 } else if (args.includes('--paginate')) data.forEach(send);
-else if (args[1].includes('/compare/')) console.log(args.includes('--jq') ? 'ahead' : 'delta');
+else if (args[1].includes('/compare/')) {
+  if (!args.includes('--jq') && process.env.REFUSE_DIFF) process.exit(1);
+  console.log(args.at(-1).includes('merge_base') ? process.env.MERGE_BASE : args.includes('--jq') ? 'ahead' : 'delta');
+}
 else if (args[2] === 'GET' && args[3].endsWith('permission')) send({permission:'write'});
 else if (args[2] === 'GET') send({state:'open',head:{sha:pr.head_sha},base:{ref:pr.base,sha:'f'.repeat(40)}});
 else {
@@ -166,6 +169,81 @@ test("prefetch → apply: same finding updates existing checkpoint, authorized d
   assert.equal(end[1].state, "APPROVED");
   assert.equal(read("review-history.json").dismissed.length, 1);
   assert.equal(readFileSync(path.join(dir, "collapsed"), "utf8"), "yes");
+});
+
+test("a diff that GitHub refuses comes from git: as GitHub would give it, with nothing left behind", (t) => {
+  const { dir, run, read } = github(t);
+  const origin = path.join(dir, "org/repo");
+  mkdirSync(origin, { recursive: true });
+  const git = (...args) => execFileSync("git", ["-C", origin, ...args], { encoding: "utf8" });
+  const commit = () => {
+    git("add", "-A");
+    git("-c", "user.name=T", "-c", "user.email=t@example.org", "-c", "commit.gpgsign=false", "commit", "-qm", "c");
+    return git("rev-parse", "HEAD").trim();
+  };
+  git("init", "-q", "-b", "main");
+  const text = Array.from({ length: 30 }, (_, i) => `line ${i}\n`).join("");
+  writeFileSync(path.join(origin, "old.js"), text);
+  writeFileSync(path.join(origin, "logo"), Buffer.from([0, 1]));
+  const fork = commit();
+  git("checkout", "-qb", "pr");
+  rmSync(path.join(origin, "old.js"));
+  writeFileSync(path.join(origin, "new.js"), text + "\x1b[1m\n");
+  writeFileSync(path.join(origin, "logo"), Buffer.from([0, 2]));
+  const head = commit();
+  git("checkout", "-q", "main");
+  writeFileSync(path.join(origin, "only-on-main"), "x");
+  const base = commit();
+
+  const env = { PATH: dir + path.delimiter + process.env.PATH, RUNNER_TEMP: path.join(dir, "temp"), GITHUB_SERVER_URL: `file://${dir}` };
+  mkdirSync(env.RUNNER_TEMP);
+  const out = path.join(dir, "diff.patch");
+  const script = path.join(import.meta.dirname, "git-diff.mjs");
+  const make = (mergeBase) =>
+    execFileSync(process.execPath, [script, "org/repo", base, head, out], { cwd: dir, env: { ...env, MERGE_BASE: mergeBase }, stdio: "pipe" });
+  writeFileSync(path.join(dir, "pr.json"), "{}");
+  make(fork);
+  const patch = readFileSync(out, "utf8");
+  assert.match(patch, /^diff --git a\/logo b\/logo\n.*\nBinary files a\/logo and b\/logo differ$/m);
+  assert.match(patch, /^rename from old\.js\nrename to new\.js$/m);
+  assert.match(patch, /^\+\x1b\[1m$/m);
+  assert.doesNotMatch(patch, /only-on-main/);
+  assert.throws(() => make("e".repeat(40)), (e) => e.status === 1);
+  assert.deepEqual(readdirSync(env.RUNNER_TEMP), []);
+
+  const refused = { ...env, MERGE_BASE: fork, REFUSE_DIFF: "true" };
+  run(fork, answer([bug]));
+  run(head, answer([{ ...bug, id: 1 }]), [], refused);
+  assert.equal(read("review-history.json").scope, "incremental");
+  assert.equal(readFileSync(path.join(dir, "since-last-review.patch"), "utf8"), patch);
+  run(base, answer([{ ...bug, id: 1 }]), [], { ...refused, MERGE_BASE: "e".repeat(40) });
+  assert.equal(read("review-history.json").scope, "full");
+  assert.match(read("review-history.json").since_last_review_unavailable, /neither GitHub nor git/);
+});
+
+test("partial reviews keep round, numbers and what was left, and never approve", (t) => {
+  const { run, read } = github(t);
+  const partial = { PI_PARTIAL_DIFF: "true" };
+  const left = { author: "h", author_type: "User", id: 1, body: "Left finding 1 as it is: rare.", created_at: "2026-01-01T02:00:00Z" };
+  run("a".repeat(40), answer([bug, { ...bug, key: "other" }]), [], partial);
+  const second = run("c".repeat(40), answer([], [2]), [left], partial);
+  assert.deepEqual(second.map((r) => r.state), ["CHANGES_REQUESTED", "COMMENTED"]);
+  const { round, scope, dismissed } = read("review-history.json");
+  assert.deepEqual([round, scope, dismissed.map((f) => f.key)], [2, "full", ["count"]]);
+  assert.throws(() => run("d".repeat(40), answer([bug]), [left]), (e) => /dismissed finding key/.test(e.stdout));
+  const complete = run("d".repeat(40), answer([]), [left]);
+  assert.deepEqual([complete.at(-1).state, read("review-history.json").round], ["APPROVED", 3]);
+
+  // Partial reviews of older versions have no state: their rounds count, and comments on them settle nothing new.
+  const old = github(t);
+  const db = old.run("a".repeat(40), answer([bug]), [], partial);
+  db[0].body = db[0].body.replace(/<!-- pi-review-v1:.*/, "");
+  writeFileSync(path.join(old.dir, "db.json"), JSON.stringify(db));
+  const first = old.run("d".repeat(40), answer([bug]), [left]);
+  assert.match(first.at(-1).body, /\*\*2\. Counting/);
+  assert.equal(old.read("review-history.json").round, 2);
+  old.run("e".repeat(40), answer([{ ...bug, id: 2 }]), [left]);
+  assert.deepEqual(old.read("review-history.json").open.map((f) => f.id), [2]);
 });
 
 test("a rare case reaches the run summary only; a block warns, or fails the step when asked to", (t) => {

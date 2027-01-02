@@ -282,8 +282,9 @@ runs:
           gh api --paginate "repos/${PI_REPO}/pulls/${PI_PR}/files?per_page=100" \
             --jq '.[] | {filename, status, additions, deletions, previous_filename, patch}' \
             | jq -s . > "$work/in/files.json"
-          # The diff endpoint refuses very large PRs; fall back to the per-file patches.
-          if ! gh api "repos/${PI_REPO}/pulls/${PI_PR}" -H 'Accept: application/vnd.github.diff' > "$work/in/diff.patch" 2>/dev/null; then
+          # GitHub refuses very large diffs. Without git's either, the per-file patches make a partial review.
+          if ! gh api "repos/${PI_REPO}/pulls/${PI_PR}" -H 'Accept: application/vnd.github.diff' > "$work/in/diff.patch" 2>/dev/null \
+            && ! node "${{ github.action_path }}/git-diff.mjs" "$PI_REPO" "$(jq -r .base_sha "$work/in/pr.json")" "$sha" "$work/in/diff.patch"; then
             partial=true
             echo "::warning title=pi-pr-review::Full diff unavailable; using per-file patches (very large files may be missing)."
             jq -r '.[] | "--- \(.previous_filename // .filename)\n+++ \(.filename)\n\(.patch // "(no textual patch: binary or too large)")\n"' \

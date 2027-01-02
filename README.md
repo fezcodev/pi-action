@@ -81,8 +81,11 @@ in a reusable workflow in a repository of your own and keep your defaults there.
   link and hidden checkpoint in place. If GitHub still denies formal approval for the same
   head, Pi reuses its fallback comment. The `event` output is empty on reuse. Changed
   findings and approvals on new commits get fresh reviews. Superseded reviews by the same bot
-  are minimized as outdated on a best-effort basis, not deleted. Partial reviews cannot approve,
-  hide prior findings or establish coverage. Comment mode leaves active formal blocks alone.
+  are minimized as outdated on a best-effort basis, not deleted. Partial reviews cannot approve
+  or hide prior findings, and the next review reads the whole diff again. Comment mode leaves active formal blocks alone.
+- **Very large pull requests.** GitHub gives no diff of more than 20,000 lines, and `gh` none with terminal
+  escape codes. The action then fetches the two commits with the read-only token and makes the same diff with
+  git, so the review is complete. Only if that fails too is the review partial, made from the patches of the single files.
 - **Scope.** Both actions use [the same review contract](pr-review/contract.md). After a full pass,
   read the delta and check each outstanding finding. After `round-cap` (default 3), focus on
   verification and suggest a different approach once for persistent blockers. Fall back to a full
