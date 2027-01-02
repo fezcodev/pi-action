@@ -47,6 +47,8 @@ jobs:
           # instructions: |           # inline review guidance (appended after instructions-file)
           #   Focus on backwards-compatible API changes and SQL migrations.
           # instructions-file: .github/pi/review.md
+          # programs: |               # read-only copies of programs that this repository works with
+          #   acme/engine@latest | the engine that runs our jobs
           # mode: comment             # never approve or block, just comment
           # review-drafts: false      # wait until a draft is marked ready
           # app-client-id: ${{ vars.PI_APP_CLIENT_ID }}        # post as your App instead of

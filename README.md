@@ -192,6 +192,58 @@ synthesizes their findings into a single review. Copy
   single-reviewer and consensus findings. If the judge exhausts quota, respect
   `on-rate-limit` rather than publishing one incomplete candidate.
 
+### Programs beside the repository
+
+Some bugs rest on how another program behaves: the library you call, the server you talk to, your other repository. Name
+those programs, and both reviewers and the verifier get a read-only copy of each, with one more rule: when the change
+depends on such a program, open it and check. In a test on 42 old pull requests this found 27% more ordinary bugs without
+more needless blocks, for about $0.50 and 45 seconds more per review.
+
+```yaml
+    programs: |
+      acme/engine@latest | the engine that runs our jobs
+      acme/mono@pinned:package.json:"@acme/client": | the client library | README.md packages/client
+      acme/protocol | the protocol both sides speak
+```
+
+One program per line: `owner/name@version | what it is | only these paths`. The last two parts are optional. Lines that
+start with `#` are ignored.
+
+| Version | Copy of |
+|---|---|
+| none | the newest commit of the main branch |
+| `@latest` | the newest release tag like `v1.2.3`, never a candidate |
+| `@v1.2.3` | this tag |
+| `@pinned:<file>:<text>` | the release that the checkout names: the first version number after `<text>`, on the same line of `<file>` |
+
+- A step before the reviewers fetches the copies without history and writes an index that says what lies where in which
+  version. Links, binaries, lockfiles and files over 1 MB are left out. Nothing in a copy is run, and its `AGENTS.md`,
+  skills and settings are text like any other.
+- A copy that cannot be fetched never fails a review. The run's summary names it, and the index tells the reviewers.
+- Each run fetches anew: about 5 seconds for six programs of 80 MB together.
+
+**Private programs.** A review of a private repository can also get copies of other private ones:
+
+```yaml
+    private-programs: |
+      acme/server | the server behind this app
+    private-programs-keys: |
+      acme/server ${{ secrets.READ_SERVER_KEY }}
+```
+
+The key is a read-only [deploy key](https://docs.github.com/en/authentication/connecting-to-github-with-ssh/managing-deploy-keys)
+of that one repository, its private half in base64 on one line (`base64 -w0`). An organization has to allow deploy keys first.
+
+- **Never for a public repository.** What a review says there, anyone can read. The action asks GitHub, and fetches private
+  copies only if both the reviewed repository and the one the run belongs to are `private`. If it cannot tell, it refuses.
+  `programs` is always fetched without any credential, so a private repository in that list is just a missing copy.
+  Store no key in a public repository all the same.
+- **The key stays in the step that fetches.** It goes from there into an ssh-agent that ends with the fetch, never into a
+  file, and no step with an agent or a model has it.
+- **Who can reach it:** whoever can push a branch to the repository that holds it, because a pull request can change the
+  workflow. Fork pull requests get no secrets. So give a repository only the keys whose code all its writers may read.
+- Text from a copy can be quoted in the review and in the transcripts.
+
 ### Replay historical changes
 
 See [backtesting](backtest/README.md) for offline SHA previews, scripted lifecycle tests and
