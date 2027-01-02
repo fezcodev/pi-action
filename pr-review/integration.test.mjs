@@ -259,11 +259,10 @@ test("partial reviews keep round, numbers and what was left, and never approve",
 test("a rare case reaches the run summary only; a block warns, or fails the step when asked to", (t) => {
   const { dir, run, read } = github(t);
   const rare = { ...bug, key: "race", title: "Late write", conditions: [{ kind: "timing", what: "Two runs overlap." }] };
-  run("a".repeat(40), answer([bug]));
-  const reviews = run("c".repeat(40), answer([rare], [1]));
-  assert.equal(reviews.at(-1).state, "APPROVED");
-  assert.doesNotMatch(reviews.at(-1).body, /Late write/);
-  assert.match(readFileSync(path.join(dir, "summary"), "utf8"), /not work for this PR[^]*Late write[^]*Two runs overlap/);
+  const [review] = run("a".repeat(40), answer([rare]));
+  assert.equal(review.state, "APPROVED");
+  assert.doesNotMatch(review.body, /Late write/);
+  assert.match(readFileSync(path.join(dir, "summary"), "utf8"), new RegExp(`not work for this PR[^]*Late write[^]*x.js:1[^]*${bug.impact}[^]*Two runs overlap`));
   const next = { ...bug, key: "other" };
   assert.throws(
     () => run("d".repeat(40), answer([next]), [], { PI_FAIL_ON_BLOCK: "true" }),

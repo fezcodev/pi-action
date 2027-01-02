@@ -223,9 +223,10 @@ const pushed = { ...pr, head_sha: "c".repeat(40) };
 const rare = { ...one, key: "rare", conditions: [{ kind: "timing", what: "Two sessions write at the same moment." }] };
 const store = (answer) => checkpoint([{ ...review, state: answer.event === "APPROVE" ? "APPROVED" : review.state, body: answer.body }], bot);
 
-test("after round one only ordinary use, or a serious loss by one kind of bad luck, still blocks", () => {
+test("only ordinary use, or a serious loss by one kind of bad luck, blocks", () => {
   const outage = { kind: "failure", what: "An outage." };
-  assert.equal(plan(initial, result([rare])).verdict, "request-changes");
+  assert.equal(plan(initial, result([rare])).verdict, "approve");
+  assert.equal(plan(initial, result([{ ...rare, consequence: "data-loss" }])).verdict, "request-changes");
   assert.equal(plan(initial, result([{ ...rare, conditions: [...rare.conditions, outage] }])).verdict, "approve");
   const verdict = (change) => plan(history(previous, [], pushed), result([{ ...rare, ...change }], [1, 2]), { pr: pushed }).verdict;
   assert.equal(verdict({}), "approve");
@@ -240,10 +241,14 @@ test("after round one only ordinary use, or a serious loss by one kind of bad lu
     assert.throws(() => verdict(change));
 });
 
-test("a rare blocker stops blocking in round two; later wording cannot move a finding across the bar", () => {
-  const prior = store(plan(initial, result([one, rare])));
+test("a rare blocker of an older version stops blocking; later wording cannot move a finding across the bar", () => {
+  const prior = store(plan(initial, result([one, { ...rare, conditions: [] }])));
+  prior.open[1].conditions = rare.conditions;
   const next = history(prior, [], pushed);
   const [ordinary, unlikely] = next.open;
+  // Running the review again is enough, also without a push.
+  assert.deepEqual(plan(history(prior), result(prior.open)).state.open.map((f) => f.id), [1]);
+  assert.equal(plan(history(prior), result([unlikely], [1])).event, "APPROVE");
   const relabeled = [
     { ...ordinary, conditions: rare.conditions },
     { ...unlikely, conditions: [], consequence: "data-loss" },

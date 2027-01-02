@@ -36,8 +36,8 @@ jobs:
         with:
           cliproxyapi-api-key: ${{ secrets.CLIPROXYAPI_API_KEY }}
           cliproxyapi-base-url: ${{ vars.CLIPROXYAPI_BASE_URL }}
-          # Defaults: parallel Reviewer A (cpa/claude-opus-5-6 | cpa/gpt-6.3-astra) and
-          # Reviewer B (cpa/gpt-6.3-astra | cpa/claude-opus-5-6) at thinking: medium,
+          # Defaults: parallel Reviewer A (cpa/claude-opus-5-6 | cpa/gpt-6.3-astra) at thinking high
+          # and Reviewer B (cpa/gpt-6.3-astra | cpa/claude-opus-5-6) at thinking medium,
           # synthesized by cpa/claude-opus-5-6 (falling back to cpa/gpt-6.3-astra).
           # models: |
           #   cpa/claude-opus-5-6 | cpa/gpt-6.3-astra

@@ -124,9 +124,12 @@ inputs:
     required: false
     default: 'cpa/gpt-6.3-astra'
   thinking:
-    description: 'Thinking level for each parallel reviewer.'
+    description: >-
+      Thinking level of the parallel reviewers: one for all, or one per entry of `models`, comma-separated, which
+      its fallbacks use too. Empty means `high` for an entry that starts with Claude Opus and `medium` for any other,
+      so `high, medium` with the default models.
     required: false
-    default: 'medium'
+    default: ''
   judge-thinking:
     description: 'Thinking level for the synthesizer pass.'
     required: false
@@ -237,6 +240,7 @@ runs:
         PI_INSTRUCTIONS_FILE: ${{ inputs.instructions-file }}
         PI_ROUND_CAP: ${{ inputs.round-cap }}
         PI_FUSION_MODELS: ${{ inputs.models }}
+        PI_ACTION_THINKING: ${{ inputs.thinking }}
         PI_FUSION_JUDGE_MODEL: ${{ inputs.judge-model }}
         PI_FUSION_JUDGE_FALLBACK_MODELS: ${{ inputs.judge-fallback-models }}
       run: |

@@ -116,11 +116,11 @@ function facts({ steps, conditions, consequence }) {
   };
 }
 
-// Code decides from stated facts. Ordinary use always blocks, two kinds of bad luck at once never do. One kind
-// blocks in the first round, later only when the loss is serious. Repeating a kind changes nothing.
-function blocks({ conditions, consequence }, round) {
+// Code decides from stated facts, in every round alike. Ordinary use always blocks, two kinds of bad luck at once
+// never do. One kind blocks only when the loss is serious. Repeating a kind changes nothing.
+function blocks({ conditions, consequence }) {
   const kinds = new Set(conditions.map((c) => c.kind)).size;
-  return !kinds || (kinds === 1 && (!(round > 1) || SERIOUS.includes(consequence)));
+  return !kinds || (kinds === 1 && SERIOUS.includes(consequence));
 }
 
 // Reviewer, synthesizer, apply and offline replay all use this contract. `verdict` is the model's;
@@ -188,7 +188,7 @@ export function assess(result, history, files) {
         // The first record stands, so an unchanged finding cannot drift across the bar.
         ...facts(retain && prior.conditions ? prior : item),
       };
-      if (known.has(key) || !blocks(finding, history.round)) {
+      if (known.has(key) || !blocks(finding)) {
         deferred.push(retain ? { id: prior.id, ...finding } : finding);
         return null;
       }
